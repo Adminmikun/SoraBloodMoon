@@ -20,11 +20,17 @@ public final class ConfigManager {
 
     private final SoraBloodMoonPlugin plugin;
 
-    private Set<String> enabledWorlds = Set.of("world");
-    private Set<String> excludedWorlds = Set.of("world_spawn", "world_nether", "world_the_end");
-    private Set<Material> unbreakableBlocks = EnumSet.of(Material.SPAWNER, Material.BEDROCK);
-    private List<Material> builderBlocks = List.of(Material.COBBLESTONE, Material.COBBLED_DEEPSLATE);
-    private List<RareDropEntry> rareDropPool = List.of();
+    private static final Set<String> DEFAULT_IGNORED_PDC_NAMESPACES = Set.of(
+            "elitemobs", "mythicmobs", "modelengine", "itemsadder", "oraxen", "nexo",
+            "citizens", "shopkeepers", "sorapet", "levelledmobs", "boss"
+    );
+
+    private volatile Set<String> enabledWorlds = Set.of("world");
+    private volatile Set<String> excludedWorlds = Set.of("world_spawn", "world_nether", "world_the_end");
+    private volatile Set<String> ignoredPdcNamespaces = DEFAULT_IGNORED_PDC_NAMESPACES;
+    private volatile Set<Material> unbreakableBlocks = EnumSet.of(Material.SPAWNER, Material.BEDROCK);
+    private volatile List<Material> builderBlocks = List.of(Material.COBBLESTONE, Material.COBBLED_DEEPSLATE);
+    private volatile List<RareDropEntry> rareDropPool = List.of();
     private volatile int cachedKillsRequired = 10;
 
     public record RareDropEntry(Material material, int amount, int weight) {
@@ -55,6 +61,18 @@ public final class ConfigManager {
             }
         }
         this.excludedWorlds = Collections.unmodifiableSet(excluded);
+
+        if (cfg.isList("mobs.ignored-pdc-namespaces")) {
+            Set<String> ignoredNs = new HashSet<>();
+            for (String ns : cfg.getStringList("mobs.ignored-pdc-namespaces")) {
+                if (ns != null && !ns.isBlank()) {
+                    ignoredNs.add(ns.trim().toLowerCase(Locale.ROOT));
+                }
+            }
+            this.ignoredPdcNamespaces = Collections.unmodifiableSet(ignoredNs);
+        } else {
+            this.ignoredPdcNamespaces = DEFAULT_IGNORED_PDC_NAMESPACES;
+        }
 
         EnumSet<Material> unbreak = EnumSet.noneOf(Material.class);
         // Hard-protected blocks: player SPAWNERS and core indestructible blocks are NEVER broken.
@@ -147,6 +165,14 @@ public final class ConfigManager {
 
     public boolean isAmbientParticles() {
         return cfg().getBoolean("general.ambient-particles", true);
+    }
+
+    public boolean isDebugLogging() {
+        return cfg().getBoolean("general.debug-logging", false);
+    }
+
+    public Set<String> getIgnoredPdcNamespaces() {
+        return ignoredPdcNamespaces;
     }
 
     // Schedule
@@ -435,7 +461,7 @@ public final class ConfigManager {
     }
 
     public double getDailyMoneyCapUtc7() {
-        return Math.max(0.0, cfg().getDouble("rewards.kill-milestone.daily-money-cap-utc7", 0.0));
+        return Math.max(0.0, cfg().getDouble("rewards.kill-milestone.daily-money-cap-utc7", 40000.0));
     }
 
     public boolean isEquipmentDropEnabled() {

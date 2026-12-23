@@ -177,14 +177,37 @@ public final class MutantAbilityController {
     }
 
     private boolean performCreeperLeap(Monster mob, Player target, double dist) {
-        if (dist < 4.0 || dist > 12.0 || !mob.hasLineOfSight(target)) {
+        Location center = mob.getLocation();
+        World w = center.getWorld();
+        if (dist <= 4.2 && mob.hasLineOfSight(target)) {
+            // Non-block-breaking shockwave blast (matches GUI & README description while staying 100% Claim-safe)
+            w.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 1.0f, 1.15f);
+            w.spawnParticle(Particle.EXPLOSION, center.clone().add(0, 0.6, 0), 6, 1.2, 0.5, 1.2, 0.05);
+            for (Player p : w.getPlayers()) {
+                if (!p.isValid() || p.isDead() || p.isInvulnerable()) continue;
+                if (p.getGameMode() == GameMode.CREATIVE || p.getGameMode() == GameMode.SPECTATOR) continue;
+                if (!plugin.getMobFarmDetector().isLocationEligible(p.getLocation())) continue;
+                if (p.getLocation().distanceSquared(center) <= 4.5 * 4.5) {
+                    double poolBefore = p.getHealth() + p.getAbsorptionAmount();
+                    p.damage(6.0, mob);
+                    if (!p.isDead() && p.isValid() && (p.getHealth() + p.getAbsorptionAmount()) < poolBefore - 0.001) {
+                        Vector push = p.getLocation().toVector().subtract(center.toVector());
+                        if (push.lengthSquared() < 0.01) push = new Vector(0, 1, 0);
+                        push.normalize().multiply(0.95).setY(0.45);
+                        p.setVelocity(push);
+                    }
+                }
+            }
+            return true;
+        }
+        if (dist < 4.2 || dist > 12.0 || !mob.hasLineOfSight(target)) {
             return false;
         }
-        Vector delta = target.getLocation().toVector().subtract(mob.getLocation().toVector());
+        Vector delta = target.getLocation().toVector().subtract(center.toVector());
         if (delta.lengthSquared() < 0.01) return false;
         mob.setVelocity(delta.normalize().multiply(0.9).setY(0.52));
-        mob.getWorld().playSound(mob.getLocation(), Sound.ENTITY_CREEPER_PRIMED, 1.1f, 0.75f);
-        mob.getWorld().spawnParticle(Particle.SMOKE, mob.getLocation().add(0, 0.5, 0), 15, 0.4, 0.4, 0.4, 0.06);
+        w.playSound(center, Sound.ENTITY_CREEPER_PRIMED, 1.1f, 0.75f);
+        w.spawnParticle(Particle.SMOKE, center.clone().add(0, 0.5, 0), 15, 0.4, 0.4, 0.4, 0.06);
         return true;
     }
 

@@ -3,6 +3,8 @@ package vn.soramc.bloodmoon;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import vn.soramc.bloodmoon.farm.FarmZone;
+import org.bukkit.NamespacedKey;
+import vn.soramc.bloodmoon.mob.BloodMobFactory;
 import vn.soramc.bloodmoon.mob.BloodMobType;
 import vn.soramc.bloodmoon.mob.TotemBypassManager;
 import vn.soramc.bloodmoon.storage.PlayerStats;
@@ -14,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Logger;
 
@@ -133,6 +136,22 @@ class SoraBloodMoonCoreTest {
         assertFalse(BloodMobType.BREACHER.isMutant());
         assertEquals("05:09", TimeUtil.formatDurationSeconds(309));
         assertTrue(TimeUtil.todayDateKey().matches("\\d{4}-\\d{2}-\\d{2}"));
+    }
+
+    @Test
+    void pdcNamespaceFilterAllowsBenignPluginsAndBlocksCustomMobPlugins() {
+        Set<String> ignored = Set.of("elitemobs", "mythicmobs", "citizens", "sorapet");
+        // Utility/anti-lag/season plugins must NOT block Blood Moon mob enhancement
+        assertFalse(BloodMobFactory.hasBlockedPdcNamespace(
+                List.of(NamespacedKey.fromString("guardianshieldmachine:spawn_ts"),
+                        NamespacedKey.fromString("aeternumseasons:season_tag")),
+                ignored));
+        // Custom boss/NPC plugins MUST stay protected
+        assertTrue(BloodMobFactory.hasBlockedPdcNamespace(
+                List.of(NamespacedKey.fromString("guardianshieldmachine:spawn_ts"),
+                        NamespacedKey.fromString("elitemobs:elite_level")),
+                ignored));
+        assertFalse(BloodMobFactory.hasBlockedPdcNamespace(List.of(), ignored));
     }
 
     @Test

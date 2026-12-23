@@ -184,14 +184,15 @@ public final class StorageManager {
         }
         PlayerStats.Snapshot snap = stats.snapshot(TimeUtil.todayDateKey());
         dbExecutor.execute(() -> {
-            upsertStatsSync(snap);
-            dirtyStats.remove(snap.uuid());
+            if (upsertStatsSync(snap)) {
+                dirtyStats.remove(snap.uuid());
+            }
         });
     }
 
-    private void upsertStatsSync(PlayerStats.Snapshot snap) {
+    private boolean upsertStatsSync(PlayerStats.Snapshot snap) {
         if (connection == null) {
-            return;
+            return false;
         }
         String sql = """
                 INSERT INTO player_stats (uuid, name, total_kills, milestone_progress, mutants_killed, total_money_earned, daily_money_earned, daily_date_utc7)
@@ -208,8 +209,10 @@ public final class StorageManager {
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             bindStats(ps, snap);
             ps.executeUpdate();
+            return true;
         } catch (SQLException e) {
             logger.log(Level.WARNING, "Failed saving BloodMoon stats for " + snap.name(), e);
+            return false;
         }
     }
 

@@ -1,6 +1,7 @@
 package vn.soramc.bloodmoon.command;
 
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -168,11 +169,24 @@ public final class BloodMoonCommand implements CommandExecutor, TabCompleter {
         if (args.length >= 3) {
             try {
                 duration = Math.max(0, Integer.parseInt(args[2]));
-            } catch (NumberFormatException ignored) {
+            } catch (NumberFormatException e) {
+                messages.send(sender, "commands.invalid-number", Map.of("value", args[2]));
+                return;
             }
         }
-        bloodMoon.startBloodMoon(world, duration, true);
+        if (!bloodMoon.startBloodMoon(world, duration, true)) {
+            messages.send(sender, "commands.world-excluded", Map.of("world", world.getName()));
+            return;
+        }
         messages.send(sender, "commands.started", Map.of("world", world.getName()));
+        if (sender instanceof Player player && player.getWorld().equals(world)) {
+            if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
+                messages.send(player, "commands.admin-creative-hint");
+            }
+            if (!farmDetector.isLocationEligible(player.getLocation())) {
+                messages.send(player, "commands.admin-safe-radius-hint", Map.of("radius", String.valueOf(config.getSpawnSafeRadius())));
+            }
+        }
     }
 
     private void handleStop(CommandSender sender, String[] args) {
@@ -198,6 +212,10 @@ public final class BloodMoonCommand implements CommandExecutor, TabCompleter {
             messages.send(sender, "commands.unknown-mob-type");
             return;
         }
+        if (!config.isWorldAllowed(player.getWorld().getName())) {
+            messages.send(sender, "commands.world-excluded", Map.of("world", player.getWorld().getName()));
+            return;
+        }
         BloodMobType type = BloodMobType.fromString(args[1]);
         if (type == null) {
             messages.send(sender, "commands.unknown-mob-type");
@@ -206,6 +224,9 @@ public final class BloodMoonCommand implements CommandExecutor, TabCompleter {
         long nightId = player.getWorld().getFullTime() / 24000L;
         plugin.getBloodMobFactory().spawnSpecificMob(player.getLocation(), type, nightId);
         messages.send(sender, "commands.spawned", Map.of("type", type.name()));
+        if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
+            messages.send(player, "commands.admin-creative-hint");
+        }
     }
 
     private void handleFarm(CommandSender sender, String[] args) {
@@ -266,10 +287,20 @@ public final class BloodMoonCommand implements CommandExecutor, TabCompleter {
                 int rxz = config.getFarmZoneRadiusXZ();
                 int ry = config.getFarmZoneRadiusY();
                 if (args.length >= 3) {
-                    try { rxz = Math.max(4, Math.min(64, Integer.parseInt(args[2]))); } catch (NumberFormatException ignored) {}
+                    try {
+                        rxz = Math.max(4, Math.min(64, Integer.parseInt(args[2])));
+                    } catch (NumberFormatException e) {
+                        messages.send(sender, "commands.invalid-number", Map.of("value", args[2]));
+                        return;
+                    }
                 }
                 if (args.length >= 4) {
-                    try { ry = Math.max(4, Math.min(80, Integer.parseInt(args[3]))); } catch (NumberFormatException ignored) {}
+                    try {
+                        ry = Math.max(4, Math.min(80, Integer.parseInt(args[3])));
+                    } catch (NumberFormatException e) {
+                        messages.send(sender, "commands.invalid-number", Map.of("value", args[3]));
+                        return;
+                    }
                 }
                 FarmZone.ZoneType type = action.equals("protect") ? FarmZone.ZoneType.PROTECTED_SAFE : FarmZone.ZoneType.MANUAL_FARM;
                 FarmZone created = farmDetector.addManualZone(player.getLocation(), rxz, ry, type);

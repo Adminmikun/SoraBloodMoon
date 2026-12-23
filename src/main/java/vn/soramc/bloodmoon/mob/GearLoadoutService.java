@@ -131,7 +131,8 @@ public final class GearLoadoutService {
                 eq.setItemInMainHand(tool);
                 List<Material> blocks = config.getBuilderBlocks();
                 Material blockMat = blocks.get(rnd.nextInt(blocks.size()));
-                eq.setItemInOffHand(new ItemStack(blockMat, config.getMaxBlocksPlacedPerMob()));
+                int stackAmt = Math.max(1, Math.min(blockMat.getMaxStackSize(), config.getMaxBlocksPlacedPerMob()));
+                eq.setItemInOffHand(new ItemStack(blockMat, stackAmt));
             }
             case TNT_BOMBER -> {
                 eq.setItemInMainHand(new ItemStack(Material.TNT));
@@ -181,7 +182,10 @@ public final class GearLoadoutService {
         int iron = config.getTierWeightIron(mutant);
         int diamond = config.getTierWeightDiamond(mutant);
         int netherite = config.getTierWeightNetherite(mutant);
-        int total = Math.max(1, iron + diamond + netherite);
+        int total = iron + diamond + netherite;
+        if (total <= 0) {
+            return GearTier.IRON;
+        }
         int roll = ThreadLocalRandom.current().nextInt(total);
         if (roll < iron) {
             return GearTier.IRON;
@@ -244,7 +248,7 @@ public final class GearLoadoutService {
         ItemStack item = new ItemStack(mat);
         if (enchant) {
             int lvl = ThreadLocalRandom.current().nextInt(1, tier == GearTier.IRON ? 3 : 4);
-            item.addEnchantment(Enchantment.SHARPNESS, lvl);
+            applyEnchantSafely(item, Enchantment.SHARPNESS, lvl);
         }
         return tagAsPluginGear(item);
     }
@@ -291,5 +295,13 @@ public final class GearLoadoutService {
             }
         }
         return tagAsPluginGear(bow);
+    }
+
+    private void applyEnchantSafely(ItemStack item, Enchantment enchant, int level) {
+        if (enchant.canEnchantItem(item)) {
+            item.addEnchantment(enchant, level);
+        } else {
+            item.addUnsafeEnchantment(enchant, level);
+        }
     }
 }

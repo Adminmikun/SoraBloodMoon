@@ -22,6 +22,9 @@ import vn.soramc.bloodmoon.SoraBloodMoonPlugin;
 import vn.soramc.bloodmoon.config.ConfigManager;
 import vn.soramc.bloodmoon.config.MessageManager;
 
+import java.util.Collection;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
@@ -31,6 +34,7 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 public final class BloodMobFactory {
 
+    private final SoraBloodMoonPlugin plugin;
     private final ConfigManager config;
     private final MessageManager messages;
     private final GearLoadoutService gearService;
@@ -42,6 +46,7 @@ public final class BloodMobFactory {
     private final NamespacedKey keyPlacedBlocks;
 
     public BloodMobFactory(SoraBloodMoonPlugin plugin, ConfigManager config, MessageManager messages) {
+        this.plugin = plugin;
         this.config = config;
         this.messages = messages;
         this.gearService = new GearLoadoutService(plugin, config);
@@ -120,8 +125,13 @@ public final class BloodMobFactory {
         if (monster.customName() != null || !monster.getRemoveWhenFarAway()) {
             return false;
         }
-        // Protect foreign custom plugin entities (EliteMobs, SmartSpawner custom mobs, etc.)
-        if (!monster.getPersistentDataContainer().getKeys().isEmpty()) {
+        // Protect known custom-mob/NPC plugin entities (EliteMobs, MythicMobs, Citizens, SoraPet, etc.)
+        // without blindly rejecting harmless metadata PDC keys from utility/season/anti-lag plugins!
+        Set<NamespacedKey> keys = monster.getPersistentDataContainer().getKeys();
+        if (hasBlockedPdcNamespace(keys, config.getIgnoredPdcNamespaces())) {
+            if (config.isDebugLogging()) {
+                plugin.getLogger().info("[Debug] Skipped mob " + monster.getType() + " due to ignored PDC namespace: " + keys);
+            }
             return false;
         }
         return true;
@@ -130,8 +140,33 @@ public final class BloodMobFactory {
     /**
      * Enhances an eligible natural/spawner Monster during Blood Moon.
      */
+    public static boolean hasBlockedPdcNamespace(Collection<NamespacedKey> keys, Set<String> ignoredNamespaces) {
+        if (keys == null || keys.isEmpty() || ignoredNamespaces == null || ignoredNamespaces.isEmpty()) {
+            return false;
+        }
+        for (NamespacedKey key : keys) {
+            if (key != null && ignoredNamespaces.contains(key.getNamespace().toLowerCase(Locale.ROOT))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public BloodMobType enhanceExistingMob(Monster monster, long nightId) {
         if (!isEligibleForEnhancement(monster)) {
+            return getMobType(monster);
+        }
+        BloodMobType rolled = rollArchetypeFor(monster.getType());
+        applyArchetype(monster, rolled, nightId, false);
+        return rolled;
+    }
+
+    /**
+     * Directly enhances a Monster spawned by SoraBloodMoon's own wave spawner,
+     * bypassing foreign PDC checks in case utility plugins tagged it during CreatureSpawnEvent.
+     */
+    public BloodMobType enhanceWaveMob(Monster monster, long nightId) {
+        if (monster == null || !monster.isValid() || monster.isDead() || isBloodMoonMob(monster)) {
             return getMobType(monster);
         }
         BloodMobType rolled = rollArchetypeFor(monster.getType());
@@ -248,10 +283,8 @@ public final class BloodMobFactory {
             }
         }
 
-        if (type != BloodMobType.ENHANCED) {
-            entity.customName(messages.parse(type.getMiniMessageName()));
-            entity.setCustomNameVisible(type.isMutant() || type == BloodMobType.TNT_BOMBER);
-        }
+        entity.customName(messages.parse(type.getMiniMessageName()));
+        entity.setCustomNameVisible(type.isMutant() || type == BloodMobType.TNT_BOMBER);
     }
 
     private void multiplyAttribute(LivingEntity entity, Attribute attribute, double multiplier, double cap) {

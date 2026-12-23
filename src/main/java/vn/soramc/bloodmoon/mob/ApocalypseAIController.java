@@ -335,9 +335,13 @@ public final class ApocalypseAIController {
         EntityEquipment eq = mob.getEquipment();
         if (eq != null) {
             ItemStack off = eq.getItemInOffHand();
-            if (off.getType() == placeMat && off.getAmount() > 1) {
-                off.setAmount(off.getAmount() - 1);
-                eq.setItemInOffHand(off);
+            if (off.getType() == placeMat) {
+                if (off.getAmount() > 1) {
+                    off.setAmount(off.getAmount() - 1);
+                    eq.setItemInOffHand(off);
+                } else {
+                    eq.setItemInOffHand(null);
+                }
             }
         }
 
@@ -485,15 +489,17 @@ public final class ApocalypseAIController {
 
             if (bypassTotem) {
                 totemBypass.executeWithTotemBypass(player, () ->
-                        applyExplosionToPlayer(player, bomber, center, explosionSource, baseDmg, trueDmg, factor, false));
+                        applyExplosionToPlayer(player, bomber, center, explosionSource, baseDmg, trueDmg, factor, false, true));
             } else {
+                double effectiveBefore = player.getHealth() + player.getAbsorptionAmount();
                 boolean poppedOnBase = totemBypass.executeTrackingTotemPop(player, () -> {
                     player.setNoDamageTicks(0);
                     player.damage(baseDmg, explosionSource);
                 });
-                // If bypass-totem is false and the player's Totem already saved them from baseDmg, do NOT double-kill!
-                if (!poppedOnBase && !player.isDead() && player.isValid()) {
-                    applyTrueDamageAndKnockback(player, center, explosionSource, trueDmg, factor);
+                double effectiveAfterBase = player.getHealth() + player.getAbsorptionAmount();
+                // Respect plugins that cancelled explosion damage, and never double-kill after a Totem pop!
+                if (!poppedOnBase && !player.isDead() && player.isValid() && effectiveAfterBase < effectiveBefore - 0.001) {
+                    applyTrueDamageAndKnockback(player, center, explosionSource, trueDmg, factor, false);
                 }
             }
         }
@@ -503,7 +509,7 @@ public final class ApocalypseAIController {
 
     private void applyExplosionToPlayer(Player player, Monster bomber, Location center,
                                         DamageSource explosionSource, double baseDmg, double trueDmg,
-                                        double factor, boolean skipBase) {
+                                        double factor, boolean skipBase, boolean bypassTotem) {
         double effectiveBefore = player.getHealth() + player.getAbsorptionAmount();
         if (!skipBase) {
             player.setNoDamageTicks(0);
@@ -517,11 +523,12 @@ public final class ApocalypseAIController {
         if (effectiveAfterBase >= effectiveBefore - 0.001) {
             return;
         }
-        applyTrueDamageAndKnockback(player, center, explosionSource, trueDmg, factor);
+        applyTrueDamageAndKnockback(player, center, explosionSource, trueDmg, factor, bypassTotem);
     }
 
     private void applyTrueDamageAndKnockback(Player player, Location center,
-                                             DamageSource explosionSource, double trueDmg, double factor) {
+                                             DamageSource explosionSource, double trueDmg, double factor,
+                                             boolean bypassTotem) {
         if (trueDmg > 0.0 && !player.isDead() && player.isValid()) {
             double remaining = trueDmg;
             double abs = player.getAbsorptionAmount();
@@ -532,10 +539,26 @@ public final class ApocalypseAIController {
             }
             if (remaining > 0.0) {
                 if (remaining >= player.getHealth()) {
-                    // Guarantee kill through Prot IV / Resistance IV while triggering synchronous EntityResurrectEvent
-                    player.setNoDamageTicks(0);
-                    player.setHealth(Math.min(player.getHealth(), 0.5));
-                    player.damage(10_000.0, explosionSource);
+                    // Trigger lethal explosion damage first so protection plugins can cancel cleanly before any health clamping
+                    double beforeLethal = player.getHealth() + player.getAbsorptionAmount();
+                    boolean poppedOnLethal;
+                    if (bypassTotem) {
+                        player.setNoDamageTicks(0);
+                        player.damage(10_000.0, explosionSource);
+                        poppedOnLethal = false;
+                    } else {
+                        poppedOnLethal = totemBypass.executeTrackingTotemPop(player, () -> {
+                            player.setNoDamageTicks(0);
+                            player.damage(10_000.0, explosionSource);
+                        });
+                    }
+                    // Only force finish if Totem did NOT save the player and damage was not cancelled by a protection plugin
+                    if (!poppedOnLethal && !player.isDead() && player.isValid()
+                            && (player.getHealth() + player.getAbsorptionAmount()) < beforeLethal - 0.001) {
+                        player.setHealth(Math.min(player.getHealth(), 0.5));
+                        player.setNoDamageTicks(0);
+                        player.damage(10_000.0, explosionSource);
+                    }
                 } else {
                     player.setHealth(Math.max(0.5, player.getHealth() - remaining));
                 }

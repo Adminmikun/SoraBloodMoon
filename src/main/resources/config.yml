@@ -22,6 +22,8 @@ general:
   despawn-special-mobs-on-end: false
   # Hiệu ứng hạt đỏ nhẹ xung quanh người chơi (nhẹ, tương thích Java + Bedrock)
   ambient-particles: true
+  # Ghi log chi tiết vào console khi quái bị bỏ qua hoặc wave không tìm được điểm spawn (chỉ bật khi debug)
+  debug-logging: false
 
 schedule:
   # Bật tự động kích hoạt theo đêm Minecraft
@@ -94,6 +96,20 @@ mob-farm-detection:
 mobs:
   # Áp dụng buff Trăng Máu cho quái spawn từ Spawner trong đêm Trăng Máu
   affect-spawner-mobs: true
+  # Chỉ bỏ qua quái có PDC thuộc các plugin quái/NPC riêng này (KHÔNG chặn toàn bộ PDC như trước,
+  # tránh bị GuardianShieldMachine / AeternumSeasons / plugin tiện ích khác vô tình làm tàng hình toàn bộ quái Trăng Máu)
+  ignored-pdc-namespaces:
+    - elitemobs
+    - mythicmobs
+    - modelengine
+    - itemsadder
+    - oraxen
+    - nexo
+    - citizens
+    - shopkeepers
+    - sorapet
+    - levelledmobs
+    - boss
   # Tăng thêm lượng quái spawn xung quanh người chơi mỗi chu kỳ (chỉ spawn chỗ tối & ngoài vùng an toàn)
   extra-spawn:
     enabled: true

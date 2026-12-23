@@ -7,6 +7,7 @@ import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.Tag;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
@@ -46,7 +47,8 @@ public final class BloodMoonManager {
             EntityType.SKELETON,
             EntityType.CREEPER,
             EntityType.SPIDER,
-            EntityType.HUSK
+            EntityType.HUSK,
+            EntityType.ENDERMAN
     };
 
     public static final class BloodMoonSession {
@@ -59,6 +61,7 @@ public final class BloodMoonManager {
         private final Map<UUID, Integer> nightKills = new ConcurrentHashMap<>();
         private final Map<UUID, String> killerNames = new ConcurrentHashMap<>();
         private int totalKills;
+        private int extraSpawnCounterSeconds;
 
         BloodMoonSession(UUID worldId, String worldName, long nightId, long startedAtMillis, long forcedEndAtMillis, BossBar bossBar) {
             this.worldId = worldId;
@@ -76,6 +79,8 @@ public final class BloodMoonManager {
         public long getForcedEndAtMillis() { return forcedEndAtMillis; }
         public BossBar getBossBar() { return bossBar; }
         public int getTotalKills() { return totalKills; }
+        int incrementAndGetWaveCounter() { return ++extraSpawnCounterSeconds; }
+        void resetWaveCounter() { extraSpawnCounterSeconds = 0; }
 
         void recordKill(Player killer) {
             totalKills++;
@@ -111,7 +116,6 @@ public final class BloodMoonManager {
     private volatile long cachedPrimaryRemainingSeconds = 0L;
 
     private BukkitTask mainTask;
-    private int extraSpawnCounterSeconds = 0;
 
     public BloodMoonManager(SoraBloodMoonPlugin plugin, ConfigManager config, MessageManager messages) {
         this.plugin = plugin;
@@ -246,10 +250,24 @@ public final class BloodMoonManager {
         }
 
         // Enhance eligible already-existing Monsters ONLY (skips EliteMobs, Bosses, nametagged Iron Farm/Trading Hall zombies!)
+        int enhancedCount = 0;
         for (Monster monster : world.getEntitiesByClass(Monster.class)) {
             if (plugin.getBloodMobFactory().isEligibleForEnhancement(monster)) {
                 plugin.getBloodMobFactory().enhanceExistingMob(monster, nightId);
+                enhancedCount++;
             }
+        }
+        // Schedule a prompt opening wave (2 seconds after Blood Moon starts)
+        if (config.isExtraSpawnEnabled()) {
+            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                BloodMoonSession active = activeSessions.get(world.getUID());
+                if (active == session) {
+                    spawnExtraBloodMoonWave(world, session);
+                }
+            }, 40L);
+        }
+        if (config.isDebugLogging()) {
+            plugin.getLogger().info("[Debug] BloodMoon started in " + world.getName() + "; enhanced " + enhancedCount + " existing mobs.");
         }
 
         return true;
@@ -383,10 +401,10 @@ public final class BloodMoonManager {
         }
 
         if (config.isExtraSpawnEnabled() && !activeSessions.isEmpty()) {
-            extraSpawnCounterSeconds++;
-            if (extraSpawnCounterSeconds >= config.getExtraSpawnIntervalSeconds()) {
-                extraSpawnCounterSeconds = 0;
-                for (BloodMoonSession session : activeSessions.values()) {
+            int interval = config.getExtraSpawnIntervalSeconds();
+            for (BloodMoonSession session : activeSessions.values()) {
+                if (session.incrementAndGetWaveCounter() >= interval) {
+                    session.resetWaveCounter();
                     World world = Bukkit.getWorld(session.getWorldId());
                     if (world != null) {
                         spawnExtraBloodMoonWave(world, session);
@@ -441,6 +459,9 @@ public final class BloodMoonManager {
             }
         }
         if (candidates.isEmpty()) {
+            if (config.isDebugLogging()) {
+                plugin.getLogger().info("[Debug] Extra wave skipped in " + world.getName() + ": no Survival/Adventure players online.");
+            }
             return;
         }
 
@@ -453,18 +474,25 @@ public final class BloodMoonManager {
         for (Player player : candidates) {
             Location pLoc = player.getLocation();
             if (!plugin.getMobFarmDetector().isLocationEligible(pLoc)) {
+                if (config.isDebugLogging()) {
+                    plugin.getLogger().info("[Debug] Wave skipped for " + player.getName() + ": inside spawn-safe-radius or ProtectedSafeZone.");
+                }
                 continue;
             }
 
-            long nearbyHostiles = player.getNearbyEntities(32, 20, 32).stream()
+            long nearbyHostiles = player.getNearbyEntities(32, 10, 32).stream()
                     .filter(e -> e instanceof Monster)
                     .count();
             if (nearbyHostiles >= maxNearby) {
+                if (config.isDebugLogging()) {
+                    plugin.getLogger().info("[Debug] Wave skipped for " + player.getName() + ": nearby hostiles (" + nearbyHostiles + ") >= " + maxNearby);
+                }
                 continue;
             }
 
             int spawned = 0;
-            for (int attempt = 0; attempt < perWave * 4 && spawned < perWave; attempt++) {
+            int maxAttempts = Math.max(12, perWave * 8);
+            for (int attempt = 0; attempt < maxAttempts && spawned < perWave; attempt++) {
                 double angle = rnd.nextDouble(0, Math.PI * 2.0);
                 double dist = rnd.nextDouble(minDist, maxDist);
                 int sx = (int) Math.floor(pLoc.getX() + Math.cos(angle) * dist);
@@ -485,10 +513,13 @@ public final class BloodMoonManager {
 
                 EntityType type = WAVE_SPAWN_TYPES[rnd.nextInt(WAVE_SPAWN_TYPES.length)];
                 Entity ent = world.spawnEntity(spawnLoc, type);
-                if (ent instanceof Monster monster) {
-                    plugin.getBloodMobFactory().enhanceExistingMob(monster, session.getNightId());
+                if (ent instanceof Monster monster && monster.isValid() && !monster.isDead()) {
+                    plugin.getBloodMobFactory().enhanceWaveMob(monster, session.getNightId());
                     spawned++;
                 }
+            }
+            if (config.isDebugLogging()) {
+                plugin.getLogger().info("[Debug] Wave for " + player.getName() + " spawned " + spawned + "/" + perWave + " Blood Moon mobs.");
             }
         }
     }
@@ -506,11 +537,27 @@ public final class BloodMoonManager {
                 return new Location(world, x + 0.5, y, z + 0.5);
             }
         }
+        // Fallback for steep TerraformGenerator hills/forests: scan down through tree canopies to true ground
+        int topY = world.getHighestBlockYAt(x, z);
+        int floorMinY = Math.max(world.getMinHeight() + 1, Math.max(topY - 20, refY - 24));
+        for (int groundY = topY; groundY >= floorMinY; groundY--) {
+            if (Math.abs((groundY + 1) - refY) > 24) {
+                continue;
+            }
+            Block candidateFloor = world.getBlockAt(x, groundY, z);
+            if (candidateFloor.isPassable() || Tag.LEAVES.isTagged(candidateFloor.getType())) {
+                continue;
+            }
+            if (groundY + 1 < world.getMaxHeight() - 4 && isValidSpawnSpot(world, x, groundY + 1, z)) {
+                return new Location(world, x + 0.5, groundY + 1, z + 0.5);
+            }
+            break;
+        }
         return null;
     }
 
     /**
-     * Ensures solid floor, dark block light (<= 7, never spawns inside torch-lit bedrooms!),
+     * Ensures solid non-leaf floor, dark block light (<= 7, never spawns inside torch-lit bedrooms!),
      * and 3-block vertical clearance for scaled Mutants.
      */
     private boolean isValidSpawnSpot(World world, int x, int y, int z) {
@@ -520,6 +567,7 @@ public final class BloodMoonManager {
         Block tall = world.getBlockAt(x, y + 2, z);
         return floor.getType().isSolid()
                 && !floor.isLiquid()
+                && !Tag.LEAVES.isTagged(floor.getType())
                 && feet.isPassable() && !feet.isLiquid()
                 && head.isPassable() && !head.isLiquid()
                 && tall.isPassable() && !tall.isLiquid()
