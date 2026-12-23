@@ -1,0 +1,31 @@
+name: SoraBloodMoon
+version: '${project.version}'
+main: vn.soramc.bloodmoon.SoraBloodMoonPlugin
+api-version: '26.2'
+author: Adminmikun
+description: Su kien Trang Mau (Blood Moon) voi quai Mutant, quai cong cu pha may farm & cam tu TNT xuyen Totem cho SoraMC.
+softdepend:
+  - Vault
+  - Essentials
+  - GriefPrevention
+  - PlaceholderAPI
+
+commands:
+  sorabloodmoon:
+    description: Mo giao dien Trang Mau hoac dieu khien su kien SoraBloodMoon
+    usage: /<command> [info|start|stop|spawn|farm|stats|reload]
+    aliases:
+      - bloodmoon
+      - bm
+      - trangmau
+    permission: sorabloodmoon.use
+
+permissions:
+  sorabloodmoon.use:
+    description: Cho phep xem thong tin va mo GUI SoraBloodMoon
+    default: true
+  sorabloodmoon.admin:
+    description: Quyen quan tri toan bo SoraBloodMoon (start, stop, spawn, farm, reload)
+    default: op
+    children:
+      sorabloodmoon.use: true

@@ -1,0 +1,721 @@
+package vn.soramc.bloodmoon.mob;
+
+import org.bukkit.Bukkit;
+import org.bukkit.FluidCollisionMode;
+import org.bukkit.GameMode;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.World;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.block.Block;
+import org.bukkit.damage.DamageSource;
+import org.bukkit.damage.DamageType;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Monster;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.EntityEquipment;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.RayTraceResult;
+import org.bukkit.util.Vector;
+import vn.soramc.bloodmoon.SoraBloodMoonPlugin;
+import vn.soramc.bloodmoon.config.ConfigManager;
+import vn.soramc.bloodmoon.farm.MobFarmDetector;
+
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+
+/**
+ * Zombie Apocalypse AI controller:
+ * - Feeds genuinely trapped mob samples into MobFarmDetector.
+ * - Breachers mine through mob farm walls/slabs/trapdoors/glass using Pickaxe & Shovel with live crack progress.
+ * - Builders pillar up & bridge across water/gaps with persistent blocks (PDC-tracked per-mob cap).
+ * - TNT Suicide Bombers rush players, hiss for fuseTicks, blast mob farm blocks (never Spawners / never normal claims),
+ *   and detonate using Paper 26.2 DamageType.EXPLOSION with true armor-piercing damage & Totem of Undying bypass.
+ */
+public final class ApocalypseAIController {
+
+    private static final class MiningState {
+        Location blockLoc;
+        float progress;
+        int sourceId;
+    }
+
+    private static final class MovementSample {
+        double x, y, z;
+        int stuckTicks;
+    }
+
+    private final SoraBloodMoonPlugin plugin;
+    private final ConfigManager config;
+    private final BloodMobFactory factory;
+    private final MobFarmDetector farmDetector;
+    private final TotemBypassManager totemBypass;
+
+    private final Map<UUID, MiningState> miningStates = new HashMap<>();
+    private final Map<UUID, MovementSample> movementSamples = new HashMap<>();
+    private final Map<UUID, Long> placeCooldownUntil = new HashMap<>();
+    private final Map<UUID, Integer> tntFuseRemaining = new HashMap<>();
+
+    private BukkitTask aiTask;
+    private long tickCounter = 0L;
+
+    public ApocalypseAIController(SoraBloodMoonPlugin plugin, ConfigManager config, BloodMobFactory factory,
+                                  MobFarmDetector farmDetector, TotemBypassManager totemBypass) {
+        this.plugin = plugin;
+        this.config = config;
+        this.factory = factory;
+        this.farmDetector = farmDetector;
+        this.totemBypass = totemBypass;
+    }
+
+    public void start() {
+        stop();
+        int interval = config.getApocalypseTickInterval();
+        this.aiTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> tick(interval), interval, interval);
+    }
+
+    public void stop() {
+        if (aiTask != null) {
+            aiTask.cancel();
+            aiTask = null;
+        }
+        for (MiningState st : miningStates.values()) {
+            clearBlockDamage(st);
+        }
+        miningStates.clear();
+        movementSamples.clear();
+        placeCooldownUntil.clear();
+        tntFuseRemaining.clear();
+    }
+
+    private void tick(int stepTicks) {
+        tickCounter += stepTicks;
+        Set<UUID> seenAlive = new HashSet<>();
+        double targetRange = config.getApocalypseTargetRange();
+        double targetRangeSq = targetRange * targetRange;
+
+        for (World world : Bukkit.getWorlds()) {
+            if (!config.isWorldAllowed(world.getName())) {
+                continue;
+            }
+            List<Player> survivalPlayers = world.getPlayers().stream()
+                    .filter(p -> p.isValid() && !p.isDead()
+                            && (p.getGameMode() == GameMode.SURVIVAL || p.getGameMode() == GameMode.ADVENTURE))
+                    .toList();
+            if (survivalPlayers.isEmpty()) {
+                continue;
+            }
+
+            boolean bloodMoonActive = plugin.getBloodMoonManager().isBloodMoonActive(world);
+            for (Entity entity : world.getEntitiesByClass(Monster.class)) {
+                if (!(entity instanceof Monster mob) || !mob.isValid() || mob.isDead()) {
+                    continue;
+                }
+                if (!factory.isBloodMoonMob(mob)) {
+                    continue;
+                }
+                BloodMobType mobType = factory.getMobType(mob);
+                if (mobType == null) {
+                    continue;
+                }
+                if (!bloodMoonActive && mobType == BloodMobType.ENHANCED) {
+                    continue;
+                }
+
+                UUID mobId = mob.getUniqueId();
+                seenAlive.add(mobId);
+
+                Player target = resolveTargetPlayer(mob, survivalPlayers, targetRangeSq);
+                if (target == null) {
+                    resetMining(mobId);
+                    continue;
+                }
+
+                if (mob.getTarget() == null || !mob.getTarget().equals(target)) {
+                    mob.setTarget(target);
+                }
+
+                if (mobType == BloodMobType.TNT_BOMBER) {
+                    tickTntBomber(mob, target, stepTicks);
+                    continue;
+                }
+
+                boolean trapped = updateStuckState(mob, target, stepTicks);
+                if (trapped) {
+                    farmDetector.recordTrappedMob(mob.getLocation(), target.getLocation(), mobId);
+                }
+
+                if (mobType == BloodMobType.BREACHER) {
+                    tickBreacher(mob, target, stepTicks);
+                } else if (mobType == BloodMobType.BUILDER) {
+                    tickBuilder(mob, target, stepTicks);
+                }
+            }
+        }
+
+        miningStates.entrySet().removeIf(entry -> {
+            if (!seenAlive.contains(entry.getKey())) {
+                clearBlockDamage(entry.getValue());
+                return true;
+            }
+            return false;
+        });
+        movementSamples.keySet().retainAll(seenAlive);
+        placeCooldownUntil.keySet().retainAll(seenAlive);
+        tntFuseRemaining.keySet().retainAll(seenAlive);
+    }
+
+    private Player resolveTargetPlayer(Monster mob, List<Player> players, double maxRangeSq) {
+        if (mob.getTarget() instanceof Player p && p.isValid() && !p.isDead()
+                && p.getWorld().equals(mob.getWorld())
+                && (p.getGameMode() == GameMode.SURVIVAL || p.getGameMode() == GameMode.ADVENTURE)
+                && p.getLocation().distanceSquared(mob.getLocation()) <= maxRangeSq) {
+            return p;
+        }
+        Location mLoc = mob.getLocation();
+        Player nearest = null;
+        double bestSq = maxRangeSq;
+        for (Player p : players) {
+            double dSq = p.getLocation().distanceSquared(mLoc);
+            if (dSq < bestSq) {
+                bestSq = dSq;
+                nearest = p;
+            }
+        }
+        return nearest;
+    }
+
+    /**
+     * Only flags a mob as trapped when it is genuinely stuck (barely moving for >= 2.5s or trapped in water/vertical pit),
+     * NOT simply because a player is behind a normal house wall.
+     */
+    private boolean updateStuckState(Monster mob, Player target, int stepTicks) {
+        Location mLoc = mob.getLocation();
+        Location tLoc = target.getLocation();
+        double dx = tLoc.getX() - mLoc.getX();
+        double dz = tLoc.getZ() - mLoc.getZ();
+        double dy = tLoc.getY() - mLoc.getY();
+        double horizSq = dx * dx + dz * dz;
+
+        MovementSample sample = movementSamples.computeIfAbsent(mob.getUniqueId(), k -> {
+            MovementSample s = new MovementSample();
+            s.x = mLoc.getX();
+            s.y = mLoc.getY();
+            s.z = mLoc.getZ();
+            return s;
+        });
+
+        double movedSq = square(mLoc.getX() - sample.x) + square(mLoc.getY() - sample.y) + square(mLoc.getZ() - sample.z);
+        sample.x = mLoc.getX();
+        sample.y = mLoc.getY();
+        sample.z = mLoc.getZ();
+
+        boolean hasLos = mob.hasLineOfSight(target);
+        if (horizSq <= 4.0 && Math.abs(dy) <= 1.8 && hasLos) {
+            sample.stuckTicks = 0;
+            return false;
+        }
+
+        boolean inWater = mLoc.getBlock().isLiquid();
+        boolean verticalTrap = Math.abs(dy) >= 2.5 && horizSq <= 196.0;
+        boolean barelyMoved = movedSq < 0.05 && horizSq <= 484.0;
+
+        if (barelyMoved || inWater || (verticalTrap && !hasLos)) {
+            sample.stuckTicks += stepTicks;
+        } else {
+            sample.stuckTicks = Math.max(0, sample.stuckTicks - stepTicks);
+        }
+
+        return sample.stuckTicks >= 50; // 2.5 seconds of genuine stuckness
+    }
+
+    private void tickBreacher(Monster mob, Player target, int stepTicks) {
+        if (!farmDetector.isInActiveFarmZone(mob.getLocation())) {
+            resetMining(mob.getUniqueId());
+            return;
+        }
+
+        Block blockToMine = findBlockingBlockTowards(mob, target);
+        if (blockToMine == null || !farmDetector.canMobBreakBlock(blockToMine)) {
+            resetMining(mob.getUniqueId());
+            return;
+        }
+
+        advanceMining(mob, blockToMine, stepTicks);
+    }
+
+    private void tickBuilder(Monster mob, Player target, int stepTicks) {
+        if (!farmDetector.isInActiveFarmZone(mob.getLocation())) {
+            resetMining(mob.getUniqueId());
+            return;
+        }
+
+        Location mLoc = mob.getLocation();
+        Location tLoc = target.getLocation();
+        World world = mLoc.getWorld();
+        double dy = tLoc.getY() - mLoc.getY();
+        double horizDist = Math.hypot(tLoc.getX() - mLoc.getX(), tLoc.getZ() - mLoc.getZ());
+
+        int placed = factory.getPlacedBlocksCount(mob);
+        boolean canPlaceMore = placed < config.getMaxBlocksPlacedPerMob()
+                && tickCounter >= placeCooldownUntil.getOrDefault(mob.getUniqueId(), 0L);
+
+        // 1. Pillar UP if target is higher (e.g. player on AFK ledge / sky farm)
+        if (canPlaceMore && dy >= 1.6 && horizDist <= 16.0) {
+            Block headCeiling = mLoc.clone().add(0, 2, 0).getBlock();
+            if (!headCeiling.isPassable()) {
+                if (farmDetector.canMobBreakBlock(headCeiling)) {
+                    advanceMining(mob, headCeiling, stepTicks);
+                }
+                return;
+            }
+
+            Block feetBlock = mLoc.getBlock();
+            if (farmDetector.canMobPlaceBlock(feetBlock)) {
+                Material placeMat = resolveBuilderMaterial(mob);
+                Location lifted = mLoc.clone().add(0, 1.05, 0);
+                if (lifted.getBlock().isPassable() && lifted.clone().add(0, 1, 0).getBlock().isPassable()) {
+                    resetMining(mob.getUniqueId());
+                    mob.teleport(lifted);
+                    mob.setVelocity(new Vector(0, 0.25, 0));
+                    placeBuilderBlock(mob, feetBlock, placeMat);
+                    return;
+                }
+            }
+        }
+
+        // 2. Bridge ACROSS air gap or water channel towards player
+        if (canPlaceMore && horizDist > 2.0 && Math.abs(dy) <= 3.0) {
+            Vector dir = tLoc.toVector().subtract(mLoc.toVector()).setY(0);
+            if (dir.lengthSquared() > 0.01) {
+                dir.normalize();
+                int stepX = (int) Math.floor(mLoc.getX() + dir.getX() * 1.15);
+                int stepZ = (int) Math.floor(mLoc.getZ() + dir.getZ() * 1.15);
+                if (world.isChunkLoaded(stepX >> 4, stepZ >> 4)) {
+                    Block bridgeSlot = world.getBlockAt(stepX, mLoc.getBlockY() - 1, stepZ);
+                    Block frontSpace = world.getBlockAt(stepX, mLoc.getBlockY(), stepZ);
+
+                    if (frontSpace.isPassable() && (bridgeSlot.getType().isAir() || bridgeSlot.isLiquid())
+                            && farmDetector.canMobPlaceBlock(bridgeSlot)) {
+                        Material placeMat = resolveBuilderMaterial(mob);
+                        placeBuilderBlock(mob, bridgeSlot, placeMat);
+                        mob.setVelocity(dir.multiply(0.28).setY(0.12));
+                        return;
+                    }
+                }
+            }
+        }
+
+        // 3. Fallback: mine blocking farm wall
+        Block blocker = findBlockingBlockTowards(mob, target);
+        if (blocker != null && farmDetector.canMobBreakBlock(blocker)) {
+            advanceMining(mob, blocker, stepTicks);
+        } else {
+            resetMining(mob.getUniqueId());
+        }
+    }
+
+    private void placeBuilderBlock(Monster mob, Block targetBlock, Material placeMat) {
+        targetBlock.setType(placeMat, true);
+        mob.swingOffHand();
+        targetBlock.getWorld().playSound(targetBlock.getLocation(), Sound.BLOCK_STONE_PLACE, 0.9f, 1.0f);
+        factory.incrementPlacedBlocksCount(mob);
+        placeCooldownUntil.put(mob.getUniqueId(), tickCounter + config.getPlaceCooldownTicks());
+
+        // Consume off-hand visual stack count
+        EntityEquipment eq = mob.getEquipment();
+        if (eq != null) {
+            ItemStack off = eq.getItemInOffHand();
+            if (off.getType() == placeMat && off.getAmount() > 1) {
+                off.setAmount(off.getAmount() - 1);
+                eq.setItemInOffHand(off);
+            }
+        }
+
+        // Default config placed-blocks-persist = true (permanent!). Only auto-remove if admin explicitly sets false.
+        if (!config.isPlacedBlocksPersist()) {
+            Location bLoc = targetBlock.getLocation();
+            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                if (bLoc.getWorld() != null && bLoc.getWorld().isChunkLoaded(bLoc.getBlockX() >> 4, bLoc.getBlockZ() >> 4)) {
+                    Block b = bLoc.getBlock();
+                    if (b.getType() == placeMat) {
+                        b.setType(Material.AIR, true);
+                    }
+                }
+            }, 1200L);
+        }
+    }
+
+    private void tickTntBomber(Monster mob, Player target, int stepTicks) {
+        UUID id = mob.getUniqueId();
+        Location mLoc = mob.getLocation();
+        Location tLoc = target.getLocation();
+        double dist = mLoc.distance(tLoc);
+
+        if (updateStuckState(mob, target, stepTicks)) {
+            farmDetector.recordTrappedMob(mLoc, tLoc, id);
+        }
+
+        Integer fuse = tntFuseRemaining.get(id);
+        if (fuse == null) {
+            boolean hasLos = mob.hasLineOfSight(target);
+            boolean withinTrigger = dist <= config.getTntTriggerDistance() && hasLos;
+            AttributeInstance maxHpAttr = mob.getAttribute(Attribute.MAX_HEALTH);
+            double maxHp = maxHpAttr != null ? maxHpAttr.getValue() : 20.0;
+            boolean lowHpClose = dist <= 5.5 && hasLos && mob.getHealth() <= maxHp * 0.30;
+            boolean breachingFarmWall = dist <= 4.8 && !hasLos && farmDetector.isInActiveFarmZone(mLoc);
+
+            if (withinTrigger || lowHpClose || breachingFarmWall) {
+                int startFuse = config.getTntFuseTicks();
+                tntFuseRemaining.put(id, startFuse);
+                mob.getWorld().playSound(mLoc, Sound.ENTITY_TNT_PRIMED, 1.2f, 1.0f);
+                warnNearbyPlayersTnt(mLoc);
+            }
+            return;
+        }
+
+        int nextFuse = fuse - stepTicks;
+        if (nextFuse <= 0) {
+            tntFuseRemaining.remove(id);
+            detonateTntBomber(mob);
+            return;
+        }
+
+        tntFuseRemaining.put(id, nextFuse);
+        double secLeft = nextFuse / 20.0;
+        mob.customName(plugin.getMessageManager().parse(
+                String.format("<#ff0022><bold>⚠ NỔ SAU %.1fs!!</bold>", secLeft)
+        ));
+        mob.setCustomNameVisible(true);
+
+        Location eye = mob.getEyeLocation();
+        mob.getWorld().spawnParticle(Particle.FLAME, eye, 8, 0.35, 0.35, 0.35, 0.04);
+        mob.getWorld().spawnParticle(Particle.LARGE_SMOKE, eye, 4, 0.25, 0.25, 0.25, 0.02);
+        float pitch = Math.min(2.0f, 0.8f + (1.0f - ((float) nextFuse / config.getTntFuseTicks())) * 1.2f);
+        mob.getWorld().playSound(mLoc, Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, pitch);
+    }
+
+    private void warnNearbyPlayersTnt(Location center) {
+        double warnSq = 10.0 * 10.0;
+        for (Player p : center.getWorld().getPlayers()) {
+            if (p.getLocation().distanceSquared(center) <= warnSq) {
+                plugin.getMessageManager().sendActionBar(p, "combat.tnt-fuse-warning", Map.of());
+            }
+        }
+    }
+
+    private void detonateTntBomber(Monster bomber) {
+        Location center = bomber.getLocation().clone().add(0, 0.8, 0);
+        World world = center.getWorld();
+        if (world == null) {
+            bomber.remove();
+            return;
+        }
+
+        world.spawnParticle(Particle.EXPLOSION_EMITTER, center, 2, 0.4, 0.4, 0.4, 0);
+        world.spawnParticle(Particle.FLAME, center, 35, 1.2, 1.2, 1.2, 0.12);
+        world.spawnParticle(Particle.LAVA, center, 16, 1.0, 0.8, 1.0, 0.1);
+        world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 1.6f, 0.85f);
+
+        // 1. Controlled block destruction: ONLY inside active Mob Farm Zones, NEVER Spawners or normal claims!
+        double blockRadius = config.getTntBlockBlastRadius();
+        int rInt = (int) Math.ceil(blockRadius);
+        double rSq = blockRadius * blockRadius;
+        int cx = center.getBlockX();
+        int cy = center.getBlockY();
+        int cz = center.getBlockZ();
+
+        if (farmDetector.isInActiveFarmZone(center)) {
+            for (int dx = -rInt; dx <= rInt; dx++) {
+                int bx = cx + dx;
+                for (int dz = -rInt; dz <= rInt; dz++) {
+                    int bz = cz + dz;
+                    if (!world.isChunkLoaded(bx >> 4, bz >> 4)) continue;
+                    for (int dy = -rInt; dy <= rInt; dy++) {
+                        int by = cy + dy;
+                        if (by < world.getMinHeight() || by >= world.getMaxHeight()) continue;
+                        double dSq = dx * dx + dy * dy + dz * dz;
+                        if (dSq > rSq) continue;
+                        Block block = world.getBlockAt(bx, by, bz);
+                        if (!farmDetector.canMobBreakBlock(block)) {
+                            continue;
+                        }
+                        if (dSq <= (rSq * 0.6) || ThreadLocalRandom.current().nextDouble() < 0.75) {
+                            block.breakNaturally();
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Paper 26.2 DamageType.EXPLOSION + armor-piercing true damage + Totem of Undying Bypass
+        DamageSource explosionSource = DamageSource.builder(DamageType.EXPLOSION)
+                .withCausingEntity(bomber)
+                .withDirectEntity(bomber)
+                .withDamageLocation(center)
+                .build();
+
+        double damageRadius = config.getTntDamageRadius();
+        double damageRadiusSq = damageRadius * damageRadius;
+        double maxBase = config.getTntBaseDamage();
+        double maxTrue = config.getTntTrueDamage();
+        boolean bypassTotem = config.isTntBypassTotem();
+
+        for (Player player : world.getPlayers()) {
+            if (!player.isValid() || player.isDead() || player.isInvulnerable()) continue;
+            if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) continue;
+            if (!farmDetector.isLocationEligible(player.getLocation())) continue;
+
+            double distSq = player.getLocation().distanceSquared(center);
+            if (distSq > damageRadiusSq) continue;
+
+            double dist = Math.sqrt(distSq);
+            double factor = Math.max(0.25, 1.0 - (dist / damageRadius));
+            double baseDmg = maxBase * factor;
+            double trueDmg = maxTrue * factor;
+
+            if (bypassTotem) {
+                totemBypass.executeWithTotemBypass(player, () ->
+                        applyExplosionToPlayer(player, bomber, center, explosionSource, baseDmg, trueDmg, factor, false));
+            } else {
+                boolean poppedOnBase = totemBypass.executeTrackingTotemPop(player, () -> {
+                    player.setNoDamageTicks(0);
+                    player.damage(baseDmg, explosionSource);
+                });
+                // If bypass-totem is false and the player's Totem already saved them from baseDmg, do NOT double-kill!
+                if (!poppedOnBase && !player.isDead() && player.isValid()) {
+                    applyTrueDamageAndKnockback(player, center, explosionSource, trueDmg, factor);
+                }
+            }
+        }
+
+        bomber.remove();
+    }
+
+    private void applyExplosionToPlayer(Player player, Monster bomber, Location center,
+                                        DamageSource explosionSource, double baseDmg, double trueDmg,
+                                        double factor, boolean skipBase) {
+        double effectiveBefore = player.getHealth() + player.getAbsorptionAmount();
+        if (!skipBase) {
+            player.setNoDamageTicks(0);
+            player.damage(baseDmg, explosionSource);
+        }
+        if (player.isDead() || !player.isValid()) {
+            return;
+        }
+        double effectiveAfterBase = player.getHealth() + player.getAbsorptionAmount();
+        // If another plugin (spawn/godmode/PvP) completely cancelled explosion damage, respect it!
+        if (effectiveAfterBase >= effectiveBefore - 0.001) {
+            return;
+        }
+        applyTrueDamageAndKnockback(player, center, explosionSource, trueDmg, factor);
+    }
+
+    private void applyTrueDamageAndKnockback(Player player, Location center,
+                                             DamageSource explosionSource, double trueDmg, double factor) {
+        if (trueDmg > 0.0 && !player.isDead() && player.isValid()) {
+            double remaining = trueDmg;
+            double abs = player.getAbsorptionAmount();
+            if (abs > 0.0) {
+                double absorbed = Math.min(abs, remaining);
+                player.setAbsorptionAmount(abs - absorbed);
+                remaining -= absorbed;
+            }
+            if (remaining > 0.0) {
+                if (remaining >= player.getHealth()) {
+                    // Guarantee kill through Prot IV / Resistance IV while triggering synchronous EntityResurrectEvent
+                    player.setNoDamageTicks(0);
+                    player.setHealth(Math.min(player.getHealth(), 0.5));
+                    player.damage(10_000.0, explosionSource);
+                } else {
+                    player.setHealth(Math.max(0.5, player.getHealth() - remaining));
+                }
+            }
+        }
+
+        if (!player.isDead() && player.isValid()) {
+            Vector knock = player.getLocation().toVector().subtract(center.toVector());
+            if (knock.lengthSquared() < 0.01) {
+                knock = new Vector(0, 1, 0);
+            }
+            knock.normalize().multiply(0.95 * factor).setY(0.55 * factor + 0.15);
+            player.setVelocity(player.getVelocity().add(knock));
+        }
+    }
+
+    private Block findBlockingBlockTowards(Monster mob, Player target) {
+        Location eye = mob.getEyeLocation();
+        Location targetMid = target.getLocation().clone().add(0, 0.9, 0);
+        Vector toTarget = targetMid.toVector().subtract(eye.toVector());
+        double dist = toTarget.length();
+        if (dist < 0.1) {
+            return null;
+        }
+        Vector dir = toTarget.clone().normalize();
+
+        RayTraceResult ray = mob.getWorld().rayTraceBlocks(eye, dir, Math.min(2.6, dist), FluidCollisionMode.NEVER, true);
+        if (ray != null && ray.getHitBlock() != null && !ray.getHitBlock().isPassable()) {
+            return ray.getHitBlock();
+        }
+
+        double dy = target.getLocation().getY() - mob.getLocation().getY();
+        if (dy >= 2.0) {
+            Block ceiling = mob.getLocation().clone().add(0, 2, 0).getBlock();
+            if (!ceiling.isPassable()) {
+                return ceiling;
+            }
+        } else if (dy <= -2.0) {
+            Block floor = mob.getLocation().clone().add(0, -1, 0).getBlock();
+            if (!floor.isPassable()) {
+                return floor;
+            }
+        }
+
+        Vector horiz = new Vector(dir.getX(), 0, dir.getZ());
+        if (horiz.lengthSquared() > 0.001) {
+            horiz.normalize();
+            Location frontBase = mob.getLocation().clone().add(horiz.getX() * 0.95, 0, horiz.getZ() * 0.95);
+            if (!frontBase.getWorld().isChunkLoaded(frontBase.getBlockX() >> 4, frontBase.getBlockZ() >> 4)) {
+                return null;
+            }
+            Block frontEye = frontBase.clone().add(0, 1, 0).getBlock();
+            if (!frontEye.isPassable()) {
+                return frontEye;
+            }
+            Block frontFeet = frontBase.getBlock();
+            if (!frontFeet.isPassable()) {
+                return frontFeet;
+            }
+        }
+
+        return null;
+    }
+
+    private void advanceMining(Monster mob, Block block, int stepTicks) {
+        UUID mobId = mob.getUniqueId();
+        Location bLoc = block.getLocation();
+
+        MiningState state = miningStates.computeIfAbsent(mobId, k -> {
+            MiningState s = new MiningState();
+            s.sourceId = mob.getEntityId();
+            return s;
+        });
+
+        if (state.blockLoc == null || !state.blockLoc.equals(bLoc)) {
+            clearBlockDamage(state);
+            state.blockLoc = bLoc.clone();
+            state.progress = 0.0f;
+        }
+
+        swapToolVisualIfNeeded(mob, block.getType());
+
+        float hardness = Math.max(0.35f, block.getType().getHardness());
+        double tierEff = factory.getGearTier(mob).getMiningEfficiency();
+        double secondsToBreak = Math.max(0.5, (hardness * 1.15 * config.getMineSpeedMultiplier()) / tierEff);
+        float delta = (float) ((stepTicks / 20.0) / secondsToBreak);
+
+        state.progress = Math.min(1.0f, state.progress + delta);
+        mob.swingMainHand();
+
+        sendBlockDamage(bLoc, state.progress, state.sourceId);
+        World world = bLoc.getWorld();
+        Location center = bLoc.clone().add(0.5, 0.5, 0.5);
+        world.spawnParticle(Particle.BLOCK, center, 6, 0.25, 0.25, 0.25, block.getBlockData());
+        world.playSound(center, block.getBlockSoundGroup().getHitSound(), 0.75f, 1.0f);
+
+        if (state.progress >= 1.0f) {
+            sendBlockDamage(bLoc, 0.0f, state.sourceId);
+            world.playSound(center, block.getBlockSoundGroup().getBreakSound(), 1.0f, 0.95f);
+            world.spawnParticle(Particle.BLOCK, center, 18, 0.35, 0.35, 0.35, block.getBlockData());
+
+            ItemStack tool = mob.getEquipment() != null ? mob.getEquipment().getItemInMainHand() : null;
+            if (tool != null && !tool.getType().isAir()) {
+                block.breakNaturally(tool);
+            } else {
+                block.breakNaturally();
+            }
+            if (!block.getType().isAir()) {
+                block.setType(Material.AIR, true);
+            }
+            state.blockLoc = null;
+            state.progress = 0.0f;
+        }
+    }
+
+    private void swapToolVisualIfNeeded(Monster mob, Material blockMat) {
+        EntityEquipment eq = mob.getEquipment();
+        if (eq == null) return;
+        ItemStack main = eq.getItemInMainHand();
+        ItemStack off = eq.getItemInOffHand();
+        boolean needsShovel = isShovelMaterial(blockMat);
+        boolean holdingShovel = main.getType().name().endsWith("_SHOVEL");
+        boolean offIsShovel = off.getType().name().endsWith("_SHOVEL");
+        boolean offIsPick = off.getType().name().endsWith("_PICKAXE");
+
+        if (needsShovel && !holdingShovel && offIsShovel) {
+            eq.setItemInMainHand(off);
+            eq.setItemInOffHand(main);
+        } else if (!needsShovel && holdingShovel && offIsPick) {
+            eq.setItemInMainHand(off);
+            eq.setItemInOffHand(main);
+        }
+    }
+
+    private boolean isShovelMaterial(Material mat) {
+        String n = mat.name();
+        return mat == Material.DIRT || mat == Material.GRASS_BLOCK || mat == Material.COARSE_DIRT
+                || mat == Material.PODZOL || mat == Material.SAND || mat == Material.RED_SAND
+                || mat == Material.GRAVEL || mat == Material.CLAY || mat == Material.SOUL_SAND
+                || mat == Material.SOUL_SOIL || mat == Material.MUD || mat == Material.SNOW_BLOCK
+                || n.endsWith("_CONCRETE_POWDER");
+    }
+
+    private Material resolveBuilderMaterial(Monster mob) {
+        EntityEquipment eq = mob.getEquipment();
+        if (eq != null) {
+            Material offMat = eq.getItemInOffHand().getType();
+            if (offMat.isBlock() && offMat.isSolid()) {
+                return offMat;
+            }
+        }
+        List<Material> list = config.getBuilderBlocks();
+        return list.isEmpty() ? Material.COBBLESTONE : list.get(0);
+    }
+
+    private void resetMining(UUID mobId) {
+        MiningState state = miningStates.remove(mobId);
+        if (state != null) {
+            clearBlockDamage(state);
+        }
+    }
+
+    private void clearBlockDamage(MiningState state) {
+        if (state.blockLoc != null && state.blockLoc.getWorld() != null) {
+            sendBlockDamage(state.blockLoc, 0.0f, state.sourceId);
+        }
+    }
+
+    private void sendBlockDamage(Location loc, float progress, int sourceId) {
+        World world = loc.getWorld();
+        if (world == null) return;
+        float clamped = Math.max(0.0f, Math.min(1.0f, progress));
+        for (Player p : world.getPlayers()) {
+            if (p.getLocation().distanceSquared(loc) <= 36.0 * 36.0) {
+                p.sendBlockDamage(loc, clamped, sourceId);
+            }
+        }
+    }
+
+    private static double square(double v) {
+        return v * v;
+    }
+}

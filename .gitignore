@@ -1,0 +1,10 @@
+target/
+*.jar
+*.log
+.idea/
+*.iml
+.vscode/
+.DS_Store
+*.db
+*.db-wal
+*.db-shm

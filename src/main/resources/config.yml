@@ -1,0 +1,222 @@
+# ============================================================
+#  SoraBloodMoon v1.0.0 — Cấu hình Trăng Máu cho SoraMC
+#  Múi giờ chuẩn: UTC+7 (Asia/Ho_Chi_Minh)
+# ============================================================
+
+general:
+  # Danh sách thế giới có thể xảy ra Trăng Máu (tránh world_spawn)
+  enabled-worlds:
+    - world
+  # Các thế giới bị cấm hoàn toàn (không bao giờ xảy ra Trăng Máu hay phá block)
+  excluded-worlds:
+    - world_spawn
+    - world_nether
+    - world_the_end
+  # Bán kính an toàn quanh điểm World Spawn (không nhận diện farm, không phá/đặt block, không spawn wave)
+  spawn-safe-radius: 96
+  # Tắt ngủ giường khi Trăng Máu đang diễn ra
+  disable-bed-sleep: true
+  # Nếu Admin chạy /bm start vào ban ngày, tự chuyển thời gian thế giới sang đêm (13500 ticks)
+  force-night-on-admin-start: true
+  # Có xóa các quái đặc biệt (Mutant/Breacher/Builder/TNT) khi trời sáng không
+  despawn-special-mobs-on-end: false
+  # Hiệu ứng hạt đỏ nhẹ xung quanh người chơi (nhẹ, tương thích Java + Bedrock)
+  ambient-particles: true
+
+schedule:
+  # Bật tự động kích hoạt theo đêm Minecraft
+  auto-trigger: true
+  # Số người chơi online tối thiểu trong thế giới để có thể xảy ra Trăng Máu
+  min-online-players: 1
+  # Tỉ lệ xảy ra Trăng Máu mỗi đêm hợp lệ (0.25 = 25%)
+  nightly-chance: 0.25
+  # Số đêm nghỉ tối thiểu giữa 2 lần Trăng Máu liên tiếp
+  min-nights-between: 2
+  # Bắt buộc xảy ra Trăng Máu nếu đã qua N đêm yên bình (0 = tắt)
+  guaranteed-every-n-nights: 5
+  # Thời lượng tối đa (giây) cho lệnh /bm start thủ công (0 = kéo dài tới bình minh)
+  default-manual-duration-seconds: 600
+
+# ============================================================
+#  HỆ THỐNG NHẬN DIỆN MÁY FARM QUÁI (AN TOÀN CLAIM NHÀ)
+#  - Ngoài vùng Farm: Quái KHÔNG BAO GIỜ phá hay đặt block.
+#  - Trong vùng Farm (kể cả nằm trong Claim GriefPrevention):
+#    Quái Công Cụ / Bắc Cầu / Cảm Tử TNT được phép phá & đặt block.
+#  - Cô lập ranh giới Claim: Farm ngoài Claim không thể lan vào Claim;
+#    Farm trong Claim A không thể lan sang Claim B.
+#  - Block quái đặt lên sẽ TỒN TẠI VĨNH VIỄN (không tự biến mất).
+#  - SPAWNER của player LUÔN ĐƯỢC BẢO VỆ TUYỆT ĐỐI.
+# ============================================================
+mob-farm-detection:
+  # Bán kính ngang (X/Z) và dọc (Y) quanh tâm máy farm được phát hiện
+  zone-radius-xz: 14
+  zone-radius-y: 22
+  # Thời gian tồn tại của một vùng Farm tự động (giây) nếu không có thêm hoạt động farm
+  auto-zone-ttl-seconds: 480
+  # Số lượng quái chết (tính theo trọng số farm) trong cửa sổ thời gian để kích hoạt vùng Farm
+  death-window-seconds: 180
+  death-score-threshold: 10
+  # Số lượng quái bị kẹt không đánh tới player trong cụm 10 block (kèm bằng chứng farm)
+  stuck-mob-threshold: 3
+  # Độ cao tối thiểu trên biển/sông/không trung để nhận diện nhanh Ocean/Sky Mega Farm
+  ocean-sky-farm-min-y: 95
+  # Giữ nguyên block do quái Builder đặt lên (true = KHÔNG tự biến mất; false = dọn sau 60s)
+  placed-blocks-persist: true
+  # Bảo vệ thêm container (CHEST, BARREL, SHULKER_BOX, HOPPER)?
+  # false = chỉ bảo vệ Spawner & các block khóa cứng (đúng yêu cầu phá farm của player; nhà ngoài farm đã an toàn 100%)
+  protect-containers: false
+  # Danh sách block TUYỆT ĐỐI không bao giờ bị quái phá (SPAWNER luôn được khóa cứng trong code)
+  unbreakable-blocks:
+    - SPAWNER
+    - TRIAL_SPAWNER
+    - VAULT
+    - BEDROCK
+    - BARRIER
+    - END_PORTAL_FRAME
+    - END_PORTAL
+    - END_GATEWAY
+    - NETHER_PORTAL
+    - COMMAND_BLOCK
+    - CHAIN_COMMAND_BLOCK
+    - REPEATING_COMMAND_BLOCK
+    - STRUCTURE_BLOCK
+    - JIGSAW
+    - LIGHT
+    - REINFORCED_DEEPSLATE
+    - BEACON
+    - CONDUIT
+    - DRAGON_EGG
+    - RESPAWN_ANCHOR
+
+# ============================================================
+#  BUFF SỨC MẠNH QUÁI & TỈ LỆ PHÂN LOẠI QUÁI TRĂNG MÁU
+# ============================================================
+mobs:
+  # Áp dụng buff Trăng Máu cho quái spawn từ Spawner trong đêm Trăng Máu
+  affect-spawner-mobs: true
+  # Tăng thêm lượng quái spawn xung quanh người chơi mỗi chu kỳ (chỉ spawn chỗ tối & ngoài vùng an toàn)
+  extra-spawn:
+    enabled: true
+    interval-seconds: 12
+    max-nearby-hostiles: 22
+    mobs-per-wave-per-player: 2
+    min-distance: 14
+    max-distance: 28
+
+  # Hệ số buff cơ bản cho quái thường trong Trăng Máu
+  base-buffs:
+    health-multiplier: 1.8
+    damage-multiplier: 1.6
+    speed-multiplier: 1.22
+    follow-range: 40.0
+    knockback-resistance: 0.25
+
+  # Tỉ lệ biến hóa khi quái spawn trong Trăng Máu (tổng <= 1.0, phần dư là quái Thường được buff)
+  special-chances:
+    breacher: 0.26      # Cầm Cúp / Xẻng phá block máy farm
+    builder: 0.20       # Cầm công cụ + block để bắc cầu / xếp cột leo lên
+    tnt-bomber: 0.10    # Cầm TNT cảm tử, nổ xuyên Totem of Undying
+    mutant: 0.08        # Quái Đột Biến phóng to (Mutant Zombie/Skeleton/Creeper/Spider/Enderman)
+
+  # Trang bị vũ khí / công cụ / giáp SẮT TRỞ LÊN (90% quái cầm được trang bị)
+  equipment:
+    equip-chance: 0.90
+    tier-weights:
+      iron: 62
+      diamond: 30
+      netherite: 8
+    mutant-tier-weights:
+      iron: 15
+      diamond: 55
+      netherite: 30
+    enchant-chance: 0.35
+
+  # Cấu hình Quái Phá Farm (Breacher) & Quái Bắc Block (Builder)
+  apocalypse-ai:
+    tick-interval: 5
+    target-range: 34.0
+    mine-speed-multiplier: 1.0
+    max-blocks-placed-per-mob: 24
+    place-cooldown-ticks: 16
+    # Dùng block tái tạo phổ thông để tránh người chơi lợi dụng farm block hiếm từ Builder
+    builder-blocks:
+      - COBBLESTONE
+      - COBBLED_DEEPSLATE
+
+  # Cấu hình Quái Cảm Tử TNT (Nổ bỏ qua Totem of Undying!)
+  tnt-bomber:
+    health-multiplier: 1.5
+    speed-multiplier: 1.38
+    trigger-distance: 3.8
+    fuse-ticks: 35
+    block-blast-radius: 3.5
+    damage-radius: 5.5
+    base-damage: 26.0
+    true-damage: 16.0
+    bypass-totem: true
+
+  # Cấu hình Quái Đột Biến (Mutant)
+  mutants:
+    health-multiplier: 4.8
+    damage-multiplier: 2.5
+    speed-multiplier: 1.24
+    knockback-resistance: 0.75
+    step-height: 1.0
+    scales:
+      zombie: 1.65
+      skeleton: 1.55
+      creeper: 1.50
+      spider: 1.45
+      enderman: 1.40
+    ability-cooldown-seconds:
+      zombie-slam: 8
+      skeleton-volley: 6
+      creeper-leap: 7
+      spider-pounce: 6
+      enderman-pull: 9
+
+# ============================================================
+#  PHẦN THƯỞNG EXP, RƠI ĐỒ TỈ LỆ THẤP & MỐC 10 KILL = $2,000
+# ============================================================
+rewards:
+  # Chỉ tính tăng EXP, mốc thưởng tiền & rơi đồ hiếm khi chính người chơi giết (chống AFK farm)
+  require-player-kill: true
+  # Cho phép chó sói/pet giết tính vào mốc thưởng không (false = chống AFK wolf grinder)
+  allow-wolf-kills: false
+
+  # Hệ số tăng EXP của quái Trăng Máu
+  exp-multipliers:
+    enhanced: 2.0
+    breacher: 3.0
+    builder: 3.0
+    tnt-bomber: 3.5
+    mutant: 5.0
+
+  # Mốc thưởng tiền Vault: giết 10 con được $2,000
+  kill-milestone:
+    enabled: true
+    kills-required: 10
+    money-reward: 2000.0
+    # Giới hạn tiền tối đa mỗi người/ngày theo UTC+7 (40000 = 200 kill/ngày; đặt 0 nếu muốn không giới hạn)
+    daily-money-cap-utc7: 40000.0
+
+  # Rơi trang bị quái đang mặc (giáp/công cụ/vũ khí Sắt/KC/Netherite) với tỉ lệ thấp
+  equipment-drop:
+    enabled: true
+    normal-chance: 0.03      # 3% cho quái thường / Breacher / Builder / TNT
+    mutant-chance: 0.14      # 14% cho quái Mutant
+    min-durability-ratio: 0.35
+    max-durability-ratio: 0.80
+
+  # Rơi thêm vật phẩm hiếm Trăng Máu với tỉ lệ thấp
+  rare-drop:
+    enabled: true
+    normal-chance: 0.015     # 1.5% cho quái thường
+    mutant-chance: 0.12      # 12% cho quái Mutant
+    pool:
+      - "EXPERIENCE_BOTTLE:4:35"
+      - "GOLDEN_APPLE:1:25"
+      - "DIAMOND:1:18"
+      - "AMETHYST_SHARD:4:12"
+      - "ECHO_SHARD:1:6"
+      - "NETHERITE_SCRAP:1:4"

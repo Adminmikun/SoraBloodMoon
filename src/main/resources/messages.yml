@@ -1,0 +1,61 @@
+# ============================================================
+#  SoraBloodMoon — Thông báo (Hỗ trợ MiniMessage & mã màu &)
+#  Sử dụng ký tự BMP Unicode chuẩn hiển thị rõ trên cả Java & Bedrock
+# ============================================================
+
+prefix: "<#b30000><bold>[Trăng Máu]</bold> <gray>» <reset>"
+
+bloodmoon:
+  bossbar-title: "<#ff2a2a><bold>☠ TRĂNG MÁU ĐANG DIỄN RA</bold> <dark_gray>| <gray>Còn: <#ffaa00>%time%"
+  start-title: "<#cc0000><bold>TRĂNG MÁU ĐÃ LÊN!</bold>"
+  start-subtitle: "<#ff8080>Quái vật đột biến mạnh hơn & máy farm không còn an toàn!"
+  start-broadcast:
+    - ""
+    - "<#b30000><bold>━━━━━━━━━━ ☠ TRĂNG MÁU ĐÃ XUẤT HIỆN ☠ ━━━━━━━━━━</bold>"
+    - "<gray>  Bầu trời nhuốm đỏ tại thế giới <#ff6666>%world%<gray>!"
+    - "<gray>  • Quái vật <red>trâu hơn, nhanh hơn, đánh đau hơn</red> & mang giáp Sắt+."
+    - "<gray>  • <gold>Quái Đột Biến (Mutant)</gold>, <yellow>Quái Công Cụ phá máy farm</yellow> & <#ff0044>Cảm Tử TNT xuyên Totem</#ff0044> đã xuất hiện!"
+    - "<gray>  • Giết mỗi <#55ff55>%required% quái Trăng Máu</#55ff55> nhận ngay <gold>$%reward%</gold> + tăng EXP & tỉ lệ rơi trang bị!"
+    - "<gray>  • Dùng <#ffaa00>/bloodmoon</#ffaa00> để xem thông tin & tiến độ săn quái."
+    - "<#b30000><bold>━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</bold>"
+    - ""
+  end-title: "<#55ff55><bold>BÌNH MINH ĐÃ LÓ DẠNG</bold>"
+  end-subtitle: "<gray>Đêm Trăng Máu đã kết thúc. Thế giới trở lại bình yên!"
+  end-broadcast:
+    - ""
+    - "<#55ff55><bold>━━━━━━━━━━ ☀ TRĂNG MÁU ĐÃ KẾT THÚC ☀ ━━━━━━━━━━</bold>"
+    - "<gray>  Tổng quái Trăng Máu bị tiêu diệt: <#ffaa00>%total_kills% con"
+    - "<gray>  Thợ săn xuất sắc nhất: <#ff5555>%top_killer% <gray>(<#ffaa00>%top_kills% con<gray>)"
+    - "<#55ff55><bold>━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</bold>"
+    - ""
+  bed-blocked: "<red>Bạn không thể ngủ khi Trăng Máu đang bao trùm bầu trời!"
+
+combat:
+  tnt-fuse-warning: "<#ff0044><bold>⚠ CẢM TỬ TNT SẮP NỔ GẦN BẠN! (XUYÊN TOTEM!)</bold>"
+  tnt-totem-pierced: "<#ff0033><bold>☠ Cảm Tử TNT đã xuyên phá Totem of Undying của bạn!</bold>"
+  farm-breach-alert: "<#ff6600><bold>⚠ Quái Trăng Máu đã phát hiện máy farm và đang phá đường xông vào!</bold>"
+  mutant-slam-hit: "<#ff4444>✦ Zombie Đột Biến dậm đất hất tung bạn!"
+
+rewards:
+  kill-progress-actionbar: "<#ff4444>☠ Trăng Máu: <#ffaa00>%progress%/%required% quái <dark_gray>→ <gold>+$%reward%"
+  milestone-achieved: "<#55ff55>Bạn đã hạ mốc <#ffaa00>%required% quái Trăng Máu</#ffaa00> và nhận <gold><bold>+$%reward%</bold></gold>! <gray>(Đêm nay: %night_kills% con)"
+  daily-cap-reached: "<yellow>Bạn đã đạt giới hạn tiền thưởng Trăng Máu trong ngày (UTC+7), vẫn nhận EXP và tỉ lệ rơi đồ!"
+  rare-drop-notice: "<#ffaa00>✦ Bạn vừa nhận được chiến lợi phẩm hiếm <aqua>%item%</aqua> từ quái Trăng Máu!"
+
+commands:
+  no-permission: "<red>Bạn không có quyền sử dụng lệnh này."
+  player-only: "<red>Lệnh này chỉ dành cho người chơi trong game."
+  reloaded: "<green>Đã tải lại cấu hình & ngôn ngữ SoraBloodMoon thành công!"
+  already-active: "<red>Thế giới <#ffaa00>%world%</#ffaa00> hiện đang có Trăng Máu!"
+  not-active: "<red>Thế giới <#ffaa00>%world%</#ffaa00> hiện không có Trăng Máu."
+  world-not-found: "<red>Không tìm thấy thế giới <#ffaa00>%world%</#ffaa00>."
+  world-excluded: "<red>Thế giới <#ffaa00>%world%</#ffaa00> nằm trong danh sách cấm Trăng Máu."
+  started: "<green>Đã kích hoạt Trăng Máu tại <#ffaa00>%world%</#ffaa00>!"
+  stopped: "<yellow>Đã kết thúc Trăng Máu tại <#ffaa00>%world%</#ffaa00>."
+  spawned: "<green>Đã triệu hồi quái <#ffaa00>%type%</#ffaa00> tại vị trí của bạn!"
+  unknown-mob-type: "<red>Loại quái không hợp lệ! Hỗ trợ: <yellow>ENHANCED, BREACHER, BUILDER, TNT_BOMBER, MUTANT_ZOMBIE, MUTANT_SKELETON, MUTANT_CREEPER, MUTANT_SPIDER, MUTANT_ENDERMAN"
+  farm-added: "<green>Đã thêm vùng Máy Farm thủ công tại <#ffaa00>%loc%</#ffaa00> (bán kính ngang %rxz%, dọc %ry%)."
+  farm-protected: "<aqua>Đã thêm vùng Bảo Vệ Tuyệt Đối tại <#ffaa00>%loc%</#ffaa00> (bán kính %rxz%)."
+  farm-removed: "<yellow>Đã xóa vùng tại vị trí của bạn."
+  farm-not-found: "<red>Không có vùng Farm/Bảo Vệ nào quanh vị trí của bạn."
+  farm-cleared: "<yellow>Đã xóa toàn bộ các vùng Farm tự động đang hoạt động (%count% vùng)."
