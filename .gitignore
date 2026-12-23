@@ -8,3 +8,6 @@ target/
 *.db
 *.db-wal
 *.db-shm
+build/
+.gradle/
+dist/
