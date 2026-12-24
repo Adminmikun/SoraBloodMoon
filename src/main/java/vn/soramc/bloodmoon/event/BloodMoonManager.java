@@ -13,6 +13,7 @@ import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Mob;
 import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitTask;
@@ -43,13 +44,20 @@ public final class BloodMoonManager {
     private static final EntityType[] WAVE_SPAWN_TYPES = {
             EntityType.ZOMBIE,
             EntityType.ZOMBIE,
-            EntityType.ZOMBIE,
+            EntityType.HUSK,
+            EntityType.DROWNED,
+            EntityType.DROWNED,
             EntityType.SKELETON,
+            EntityType.STRAY,
+            EntityType.BOGGED,
             EntityType.CREEPER,
             EntityType.SPIDER,
-            EntityType.HUSK,
+            EntityType.CAVE_SPIDER,
             EntityType.ENDERMAN,
-            EntityType.WITCH
+            EntityType.WITCH,
+            EntityType.PILLAGER,
+            EntityType.VINDICATOR,
+            EntityType.BREEZE
     };
 
     public static final class BloodMoonSession {
@@ -204,13 +212,30 @@ public final class BloodMoonManager {
         }
     }
 
+    public int getTodayBloodMoonRunCount() {
+        return plugin.getStorageManager().getDailyBloodMoonRuns(TimeUtil.todayDateKey());
+    }
+
+    public boolean hasReachedDailyRealTimeLimit() {
+        int maxPerDay = config.getMaxBloodMoonsPerRealDay();
+        return maxPerDay > 0 && getTodayBloodMoonRunCount() >= maxPerDay;
+    }
+
     public boolean startBloodMoon(World world, int manualDurationSeconds, boolean triggeredByAdmin) {
+        return startBloodMoon(world, manualDurationSeconds, triggeredByAdmin, false);
+    }
+
+    public boolean startBloodMoon(World world, int manualDurationSeconds, boolean triggeredByAdmin, boolean forceBypassDailyLimit) {
         if (world == null || !config.isWorldAllowed(world.getName())) {
             return false;
         }
         if (activeSessions.containsKey(world.getUID())) {
             return false;
         }
+        if (!forceBypassDailyLimit && hasReachedDailyRealTimeLimit()) {
+            return false;
+        }
+        plugin.getStorageManager().incrementDailyBloodMoonRuns(TimeUtil.todayDateKey());
 
         if (triggeredByAdmin && config.isForceNightOnAdminStart()) {
             long time = world.getTime();
@@ -289,10 +314,19 @@ public final class BloodMoonManager {
             player.hideBossBar(session.getBossBar());
         }
 
+        if (plugin.getApocalypseAIController() != null) {
+            plugin.getApocalypseAIController().clearWorldState(world);
+        }
+
         if (config.isDespawnSpecialMobsOnEnd()) {
+            boolean pluginDisabling = !announce && !plugin.isEnabled();
             for (LivingEntity living : world.getEntitiesByClass(LivingEntity.class)) {
                 if (plugin.getBloodMobFactory().isBloodMoonMob(living)) {
-                    living.remove();
+                    if (pluginDisabling) {
+                        living.remove();
+                    } else {
+                        killRemainingBloodMoonMob(living);
+                    }
                 }
             }
         }
@@ -315,6 +349,35 @@ public final class BloodMoonManager {
         }
 
         return true;
+    }
+
+    /**
+     * Cleanly stops a Blood Moon mob from chasing/attacking players and kills it on the spot
+     * without popping Mob Totems, dropping loot/EXP, or paying out kill rewards.
+     */
+    public void killRemainingBloodMoonMob(LivingEntity living) {
+        if (living == null || !living.isValid() || living.isDead()) {
+            return;
+        }
+        var factory = plugin.getBloodMobFactory();
+        factory.clearTotems(living);
+        factory.markEndPurged(living);
+
+        if (living instanceof Mob mob) {
+            mob.setTarget(null);
+            mob.setAware(false);
+        }
+        living.setAI(false);
+        living.setGliding(false);
+
+        World world = living.getWorld();
+        if (world != null) {
+            world.spawnParticle(Particle.LARGE_SMOKE, living.getLocation().add(0, 1.0, 0), 8, 0.35, 0.5, 0.35, 0.02);
+        }
+        living.setHealth(0.0);
+        if (!living.isDead() && living.isValid()) {
+            living.remove();
+        }
     }
 
     public void syncPlayerBossBar(Player player) {
@@ -418,6 +481,9 @@ public final class BloodMoonManager {
     }
 
     private void tryRollAutoBloodMoon(World world) {
+        if (hasReachedDailyRealTimeLimit()) {
+            return;
+        }
         if (world.getPlayers().size() < config.getMinOnlinePlayers()) {
             return;
         }

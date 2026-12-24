@@ -137,6 +137,11 @@ public final class BloodMoonCommand implements CommandExecutor, TabCompleter {
                 messages.sendRaw(sender, "<gray>Còn lại: <#ffaa00>" + TimeUtil.formatDurationSeconds(bloodMoon.getRemainingSeconds(world)));
             }
         }
+        int maxPerDay = config.getMaxBloodMoonsPerRealDay();
+        if (maxPerDay > 0) {
+            messages.sendRaw(sender, "<gray>Số lần Trăng Máu hôm nay (UTC+7): <#ffaa00>"
+                    + bloodMoon.getTodayBloodMoonRunCount() + "/" + maxPerDay);
+        }
         messages.sendRaw(sender, "<gray>Vùng Máy Farm đang kích hoạt: <#ff5555>" + farmDetector.getActiveFarmZoneCount());
         if (sender instanceof Player p) {
             PlayerStats stats = plugin.getStorageManager().getStatsIfPresent(p.getUniqueId());
@@ -154,7 +159,7 @@ public final class BloodMoonCommand implements CommandExecutor, TabCompleter {
                         + String.format(Locale.US, "%,.0fđ", money)
                         + " <dark_gray>(<gray>Thường: <gold>"
                         + String.format(Locale.US, "%,.0fđ", config.getNormalKillMoney())
-                        + "<gray>, Mutant/Titan: <gold>"
+                        + "<gray>, Đặc Biệt/Mutant/Khổng Lồ: <gold>"
                         + String.format(Locale.US, "%,.0fđ", config.getMutantKillMoney()) + "<dark_gray>)");
             }
         }
@@ -176,15 +181,31 @@ public final class BloodMoonCommand implements CommandExecutor, TabCompleter {
             return;
         }
         int duration = config.getDefaultManualDurationSeconds();
+        boolean force = false;
         if (args.length >= 3) {
-            try {
-                duration = Math.max(0, Integer.parseInt(args[2]));
-            } catch (NumberFormatException e) {
-                messages.send(sender, "commands.invalid-number", Map.of("value", args[2]));
-                return;
+            if ("force".equalsIgnoreCase(args[2])) {
+                force = true;
+            } else {
+                try {
+                    duration = Math.max(0, Integer.parseInt(args[2]));
+                } catch (NumberFormatException e) {
+                    messages.send(sender, "commands.invalid-number", Map.of("value", args[2]));
+                    return;
+                }
             }
         }
-        if (!bloodMoon.startBloodMoon(world, duration, true)) {
+        if (args.length >= 4 && "force".equalsIgnoreCase(args[3])) {
+            force = true;
+        }
+        if (!force && bloodMoon.hasReachedDailyRealTimeLimit()) {
+            messages.send(sender, "commands.daily-limit-reached", Map.of(
+                    "used", String.valueOf(bloodMoon.getTodayBloodMoonRunCount()),
+                    "max", String.valueOf(config.getMaxBloodMoonsPerRealDay()),
+                    "world", world.getName()
+            ));
+            return;
+        }
+        if (!bloodMoon.startBloodMoon(world, duration, true, force)) {
             messages.send(sender, "commands.world-excluded", Map.of("world", world.getName()));
             return;
         }
@@ -232,7 +253,10 @@ public final class BloodMoonCommand implements CommandExecutor, TabCompleter {
             return;
         }
         long nightId = player.getWorld().getFullTime() / 24000L;
-        plugin.getBloodMobFactory().spawnSpecificMob(player.getLocation(), type, nightId);
+        var spawned = plugin.getBloodMobFactory().spawnSpecificMob(player.getLocation(), type, nightId);
+        if (spawned != null && !bloodMoon.isBloodMoonActive(player.getWorld())) {
+            plugin.getBloodMobFactory().markAdminTestSpawn(spawned);
+        }
         messages.send(sender, "commands.spawned", Map.of("type", type.name()));
         if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
             messages.send(player, "commands.admin-creative-hint");
@@ -362,7 +386,7 @@ public final class BloodMoonCommand implements CommandExecutor, TabCompleter {
         messages.sendRaw(sender, "<yellow>/" + safeLabel + " <gray>- Mở GUI thông tin Trăng Máu");
         messages.sendRaw(sender, "<yellow>/" + safeLabel + " info <gray>- Xem trạng thái nhanh");
         if (sender.hasPermission("sorabloodmoon.admin")) {
-            messages.sendRaw(sender, "<gold>/" + safeLabel + " start [world] [giây] <gray>- Bật Trăng Máu ngay");
+            messages.sendRaw(sender, "<gold>/" + safeLabel + " start [world] [giây|force] [force] <gray>- Bật Trăng Máu ngay");
             messages.sendRaw(sender, "<gold>/" + safeLabel + " stop [world] <gray>- Tắt Trăng Máu");
             messages.sendRaw(sender, "<gold>/" + safeLabel + " spawn <loại_quái> <gray>- Triệu hồi quái đặc biệt");
             messages.sendRaw(sender, "<gold>/" + safeLabel + " farm <scan|list|add|protect|remove|clear> <gray>- Quản lý vùng máy farm");
@@ -407,6 +431,14 @@ public final class BloodMoonCommand implements CommandExecutor, TabCompleter {
                 case "stats" -> filterPrefix(Bukkit.getOnlinePlayers().stream().map(Player::getName).toList(), args[1]);
                 default -> List.of();
             };
+        }
+        if (sub.equals("start")) {
+            if (args.length == 3) {
+                return filterPrefix(List.of("600", "300", "force"), args[2]);
+            }
+            if (args.length == 4 && !"force".equalsIgnoreCase(args[2])) {
+                return filterPrefix(List.of("force"), args[3]);
+            }
         }
         return List.of();
     }

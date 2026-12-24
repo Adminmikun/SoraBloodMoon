@@ -18,6 +18,8 @@ import org.bukkit.entity.Zombie;
 import org.bukkit.entity.ZombieVillager;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import vn.soramc.bloodmoon.SoraBloodMoonPlugin;
 import vn.soramc.bloodmoon.config.ConfigManager;
 import vn.soramc.bloodmoon.config.MessageManager;
@@ -46,6 +48,11 @@ public final class BloodMobFactory {
     private final NamespacedKey keyPlacedBlocks;
     private final NamespacedKey keyTotems;
     private final NamespacedKey keySupportPotion;
+    private final NamespacedKey keyTempWebCart;
+    private final NamespacedKey keyEndPurged;
+    private final NamespacedKey keyAdminTest;
+    private final NamespacedKey keyLightningTrident;
+    private final NamespacedKey keyNetherpotPots;
 
     public BloodMobFactory(SoraBloodMoonPlugin plugin, ConfigManager config, MessageManager messages) {
         this.plugin = plugin;
@@ -59,6 +66,11 @@ public final class BloodMobFactory {
         this.keyPlacedBlocks = new NamespacedKey(plugin, "placed_blocks");
         this.keyTotems = new NamespacedKey(plugin, "bloodmoon_totems");
         this.keySupportPotion = new NamespacedKey(plugin, "bloodmoon_support_potion");
+        this.keyTempWebCart = new NamespacedKey(plugin, "bloodmoon_temp_cart");
+        this.keyEndPurged = new NamespacedKey(plugin, "bloodmoon_end_purged");
+        this.keyAdminTest = new NamespacedKey(plugin, "bloodmoon_admin_test");
+        this.keyLightningTrident = new NamespacedKey(plugin, "bloodmoon_lightning_trident");
+        this.keyNetherpotPots = new NamespacedKey(plugin, "bloodmoon_netherpot_pots");
     }
 
     public GearLoadoutService getGearService() {
@@ -122,6 +134,72 @@ public final class BloodMobFactory {
             entity.getPersistentDataContainer().remove(keyTotems);
         }
         return left;
+    }
+
+    public void clearTotems(LivingEntity entity) {
+        if (entity != null) {
+            entity.getPersistentDataContainer().remove(keyTotems);
+        }
+    }
+
+    public void markEndPurged(LivingEntity entity) {
+        if (entity != null) {
+            entity.getPersistentDataContainer().set(keyEndPurged, PersistentDataType.BYTE, (byte) 1);
+        }
+    }
+
+    public boolean isEndPurged(Entity entity) {
+        return entity instanceof LivingEntity living
+                && living.getPersistentDataContainer().has(keyEndPurged, PersistentDataType.BYTE);
+    }
+
+    public void markAdminTestSpawn(LivingEntity entity) {
+        if (entity != null) {
+            entity.getPersistentDataContainer().set(keyAdminTest, PersistentDataType.BYTE, (byte) 1);
+        }
+    }
+
+    public boolean isAdminTestSpawn(Entity entity) {
+        return entity instanceof LivingEntity living
+                && living.getPersistentDataContainer().has(keyAdminTest, PersistentDataType.BYTE);
+    }
+
+    public void tagLightningTrident(Entity entity) {
+        if (entity != null) {
+            entity.getPersistentDataContainer().set(keyLightningTrident, PersistentDataType.BYTE, (byte) 1);
+        }
+    }
+
+    public boolean isLightningTrident(Entity entity) {
+        return entity != null && entity.getPersistentDataContainer().has(keyLightningTrident, PersistentDataType.BYTE);
+    }
+
+    public int getRemainingNetherpots(LivingEntity entity) {
+        if (entity == null) {
+            return 0;
+        }
+        Integer count = entity.getPersistentDataContainer().get(keyNetherpotPots, PersistentDataType.INTEGER);
+        return count == null ? 0 : Math.max(0, count);
+    }
+
+    public int decrementNetherpots(LivingEntity entity) {
+        int left = Math.max(0, getRemainingNetherpots(entity) - 1);
+        if (left > 0) {
+            entity.getPersistentDataContainer().set(keyNetherpotPots, PersistentDataType.INTEGER, left);
+        } else {
+            entity.getPersistentDataContainer().remove(keyNetherpotPots);
+        }
+        return left;
+    }
+
+    public void tagTempWebCart(Entity entity) {
+        if (entity != null) {
+            entity.getPersistentDataContainer().set(keyTempWebCart, PersistentDataType.BYTE, (byte) 1);
+        }
+    }
+
+    public boolean isTempWebCart(Entity entity) {
+        return entity != null && entity.getPersistentDataContainer().has(keyTempWebCart, PersistentDataType.BYTE);
     }
 
     public void tagSupportPotion(Entity projectile, String kind) {
@@ -233,25 +311,46 @@ public final class BloodMobFactory {
         if (entityType == EntityType.WITCH) {
             return BloodMobType.BLOOD_WITCH;
         }
+        if (entityType == EntityType.DROWNED) {
+            double lightningChance = Math.min(0.55, config.getLightningDrownedChance() * 5.0);
+            if (roll < lightningChance) {
+                return BloodMobType.LIGHTNING_DROWNED;
+            }
+        }
         if (isZombieLike(entityType)) {
             double cTitan = titanChance;
             double cMutant = cTitan + mutantChance;
             double cMace = cMutant + config.getMaceElytraChance();
-            double cTnt = cMace + config.getTntBomberChance();
+            double cSpear = cMace + config.getSpearDasherChance();
+            double cWebCart = cSpear + config.getWebCartBomberChance();
+            double cNetherpot = cWebCart + config.getNetherpotZombieChance();
+            double cTnt = cNetherpot + config.getTntBomberChance();
             double cBreacher = cTnt + config.getBreacherChance();
             double cBuilder = cBreacher + config.getBuilderChance();
 
             if (roll < cTitan) return BloodMobType.TITAN_ZOMBIE;
             if (roll < cMutant) return BloodMobType.MUTANT_ZOMBIE;
             if (roll < cMace) return BloodMobType.MACE_ELYTRA;
+            if (roll < cSpear) return BloodMobType.SPEAR_DASHER;
+            if (roll < cWebCart) return BloodMobType.WEB_CART_BOMBER;
+            if (roll < cNetherpot) return BloodMobType.NETHERPOT_ZOMBIE;
             if (roll < cTnt) return BloodMobType.TNT_BOMBER;
             if (roll < cBreacher) return BloodMobType.BREACHER;
             if (roll < cBuilder) return BloodMobType.BUILDER;
             return BloodMobType.ENHANCED;
         }
         if (isSkeletonLike(entityType)) {
-            if (roll < titanChance) return BloodMobType.TITAN_SKELETON;
-            if (roll < titanChance + mutantChance) return BloodMobType.MUTANT_SKELETON;
+            double cTitan = titanChance;
+            double cMutant = cTitan + mutantChance;
+            double cSpear = cMutant + config.getSpearDasherChance() * 0.6;
+            if (roll < cTitan) return BloodMobType.TITAN_SKELETON;
+            if (roll < cMutant) return BloodMobType.MUTANT_SKELETON;
+            if (roll < cSpear) return BloodMobType.SPEAR_DASHER;
+            return BloodMobType.ENHANCED;
+        }
+        if (entityType == EntityType.PILLAGER || entityType == EntityType.VINDICATOR) {
+            if (roll < config.getSpearDasherChance() * 1.5) return BloodMobType.SPEAR_DASHER;
+            if (roll < (config.getSpearDasherChance() + config.getWebCartBomberChance()) * 1.5) return BloodMobType.WEB_CART_BOMBER;
             return BloodMobType.ENHANCED;
         }
         if (entityType == EntityType.CREEPER) {
@@ -265,7 +364,9 @@ public final class BloodMobFactory {
             return BloodMobType.ENHANCED;
         }
         if (entityType == EntityType.ENDERMAN) {
-            return roll < mutantChance ? BloodMobType.MUTANT_ENDERMAN : BloodMobType.ENHANCED;
+            if (roll < titanChance) return BloodMobType.TITAN_ENDERMAN;
+            if (roll < titanChance + mutantChance) return BloodMobType.MUTANT_ENDERMAN;
+            return BloodMobType.ENHANCED;
         }
         return BloodMobType.ENHANCED;
     }
@@ -303,7 +404,43 @@ public final class BloodMobFactory {
             dmgMult = config.getMaceDamageMultiplier();
             spdMult = config.getMaceSpeedMultiplier();
             kbRes = Math.min(0.65, config.getBaseKnockbackResistance() + 0.25);
+            setAttributeBase(entity, Attribute.SCALE, config.getMaceScale());
             setAttributeBase(entity, Attribute.STEP_HEIGHT, 1.0);
+        } else if (type == BloodMobType.SPEAR_DASHER) {
+            hpMult = config.getSpearHealthMultiplier();
+            dmgMult = config.getSpearDamageMultiplier();
+            spdMult = config.getSpearSpeedMultiplier();
+            kbRes = Math.min(0.65, config.getBaseKnockbackResistance() + 0.20);
+            setAttributeBase(entity, Attribute.SCALE, config.getSpearScale());
+            setAttributeBase(entity, Attribute.STEP_HEIGHT, 1.0);
+        } else if (type == BloodMobType.WEB_CART_BOMBER) {
+            hpMult = config.getWebCartHealthMultiplier();
+            dmgMult = config.getWebCartDamageMultiplier();
+            spdMult = config.getWebCartSpeedMultiplier();
+            kbRes = Math.min(0.60, config.getBaseKnockbackResistance() + 0.15);
+            setAttributeBase(entity, Attribute.SCALE, config.getWebCartScale());
+            setAttributeBase(entity, Attribute.STEP_HEIGHT, 1.0);
+        } else if (type == BloodMobType.LIGHTNING_DROWNED) {
+            hpMult = config.getLightningDrownedHealthMultiplier();
+            dmgMult = config.getLightningDrownedDamageMultiplier();
+            spdMult = config.getLightningDrownedSpeedMultiplier();
+            kbRes = Math.min(0.65, config.getBaseKnockbackResistance() + 0.20);
+            setAttributeBase(entity, Attribute.SCALE, config.getLightningDrownedScale());
+            setAttributeBase(entity, Attribute.STEP_HEIGHT, 1.0);
+        } else if (type == BloodMobType.NETHERPOT_ZOMBIE) {
+            hpMult = config.getNetherpotHealthMultiplier();
+            dmgMult = config.getNetherpotDamageMultiplier();
+            spdMult = config.getNetherpotSpeedMultiplier();
+            kbRes = Math.min(0.85, config.getBaseKnockbackResistance() + 0.45);
+            setAttributeBase(entity, Attribute.SCALE, config.getNetherpotScale());
+            setAttributeBase(entity, Attribute.STEP_HEIGHT, 1.0);
+            int pots = config.getNetherpotMaxPots();
+            if (pots > 0) {
+                pdc.set(keyNetherpotPots, PersistentDataType.INTEGER, pots);
+            }
+            entity.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 600, 1, true, true));
+            entity.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 600, 1, true, true));
+            entity.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, 600, 0, true, false));
         } else if (type == BloodMobType.BLOOD_WITCH) {
             hpMult = config.getWitchHealthMultiplier();
             dmgMult = config.getBaseDamageMultiplier();
@@ -325,6 +462,10 @@ public final class BloodMobFactory {
             dmgMult = config.getBaseDamageMultiplier();
             spdMult = config.getBaseSpeedMultiplier();
             kbRes = config.getBaseKnockbackResistance();
+            double minSc = config.getBaseMinScale();
+            double maxSc = config.getBaseMaxScale();
+            double sc = minSc >= maxSc ? minSc : ThreadLocalRandom.current().nextDouble(minSc, maxSc);
+            setAttributeBase(entity, Attribute.SCALE, sc);
         }
 
         multiplyAttribute(entity, Attribute.MAX_HEALTH, hpMult, 1024.0);
@@ -361,6 +502,10 @@ public final class BloodMobFactory {
         entity.setCustomNameVisible(type.isBossTier()
                 || type == BloodMobType.TNT_BOMBER
                 || type == BloodMobType.MACE_ELYTRA
+                || type == BloodMobType.SPEAR_DASHER
+                || type == BloodMobType.WEB_CART_BOMBER
+                || type == BloodMobType.LIGHTNING_DROWNED
+                || type == BloodMobType.NETHERPOT_ZOMBIE
                 || type == BloodMobType.BLOOD_WITCH);
 
         // Spawn a Support Witch escort alongside Mutants/Titants when naturally spawned
@@ -377,6 +522,7 @@ public final class BloodMobFactory {
         double chance = type.isTitan()
                 ? config.getMobTotemTitanChance()
                 : (type.isMutant() || type == BloodMobType.MACE_ELYTRA
+                || type == BloodMobType.NETHERPOT_ZOMBIE || type == BloodMobType.LIGHTNING_DROWNED
                 ? config.getMobTotemMutantChance()
                 : config.getMobTotemNormalChance());
         if (ThreadLocalRandom.current().nextDouble() >= chance) {

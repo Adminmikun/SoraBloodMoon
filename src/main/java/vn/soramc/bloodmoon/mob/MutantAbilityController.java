@@ -70,12 +70,19 @@ public final class MutantAbilityController {
             if (!config.isWorldAllowed(world.getName()) || world.getPlayers().isEmpty()) {
                 continue;
             }
+            boolean bloodMoonActive = plugin.getBloodMoonManager().isBloodMoonActive(world);
             for (Entity entity : world.getEntitiesByClass(Monster.class)) {
                 if (!(entity instanceof Monster mob) || !mob.isValid() || mob.isDead()) {
                     continue;
                 }
                 BloodMobType type = factory.getMobType(mob);
                 if (type == null) {
+                    continue;
+                }
+                if (!bloodMoonActive && !factory.isAdminTestSpawn(mob)) {
+                    if (config.isDespawnSpecialMobsOnEnd()) {
+                        plugin.getBloodMoonManager().killRemainingBloodMoonMob(mob);
+                    }
                     continue;
                 }
 
@@ -114,7 +121,7 @@ public final class MutantAbilityController {
                     case MUTANT_SKELETON, TITAN_SKELETON -> performSkeletonVolley(mob, target, dist, isTitan);
                     case MUTANT_CREEPER, TITAN_CREEPER -> performCreeperLeap(mob, target, dist, isTitan);
                     case MUTANT_SPIDER, TITAN_SPIDER -> performSpiderPounce(mob, target, dist, isTitan);
-                    case MUTANT_ENDERMAN -> performEndermanBlink(mob, target, dist);
+                    case MUTANT_ENDERMAN, TITAN_ENDERMAN -> performEndermanBlink(mob, target, dist);
                     default -> false;
                 };
 
@@ -124,7 +131,7 @@ public final class MutantAbilityController {
                         case MUTANT_SKELETON, TITAN_SKELETON -> config.getMutantCooldownSeconds("skeleton-volley", 6);
                         case MUTANT_CREEPER, TITAN_CREEPER -> config.getMutantCooldownSeconds("creeper-leap", 7);
                         case MUTANT_SPIDER, TITAN_SPIDER -> config.getMutantCooldownSeconds("spider-pounce", 6);
-                        case MUTANT_ENDERMAN -> config.getMutantCooldownSeconds("enderman-pull", 9);
+                        case MUTANT_ENDERMAN, TITAN_ENDERMAN -> config.getMutantCooldownSeconds("enderman-pull", 9);
                         default -> 8;
                     };
                     abilityCooldowns.put(id, now + cdSec * 1000L);

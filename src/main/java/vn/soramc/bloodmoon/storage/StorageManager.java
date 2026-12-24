@@ -35,6 +35,8 @@ public final class StorageManager {
     private final ExecutorService dbExecutor;
     private final ConcurrentHashMap<UUID, PlayerStats> statsCache = new ConcurrentHashMap<>();
     private final Set<UUID> dirtyStats = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<String, Integer> dailyBloodMoonRuns = new ConcurrentHashMap<>();
+    private final Set<String> dirtyDailyRuns = ConcurrentHashMap.newKeySet();
 
     private volatile List<PlayerStats.Snapshot> cachedTopKillers = List.of();
     private volatile long topCacheExpiresAtMillis = 0L;
@@ -93,8 +95,15 @@ public final class StorageManager {
                         zone_type TEXT NOT NULL
                     );
                     """);
+            st.execute("""
+                    CREATE TABLE IF NOT EXISTS daily_bloodmoon_runs (
+                        date_utc7 TEXT PRIMARY KEY,
+                        run_count INTEGER NOT NULL DEFAULT 0
+                    );
+                    """);
         }
         loadAllStatsIntoCache();
+        loadDailyBloodMoonRuns();
     }
 
     private void loadAllStatsIntoCache() throws SQLException {
@@ -119,6 +128,54 @@ public final class StorageManager {
                     // Skip malformed UUID rows
                 }
             }
+        }
+    }
+
+    private void loadDailyBloodMoonRuns() throws SQLException {
+        String sql = "SELECT date_utc7, run_count FROM daily_bloodmoon_runs";
+        try (PreparedStatement ps = connection.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                dailyBloodMoonRuns.put(rs.getString("date_utc7"), rs.getInt("run_count"));
+            }
+        }
+    }
+
+    public int getDailyBloodMoonRuns(String dateUtc7) {
+        if (dateUtc7 == null || dateUtc7.isBlank()) {
+            return 0;
+        }
+        return dailyBloodMoonRuns.getOrDefault(dateUtc7, 0);
+    }
+
+    public int incrementDailyBloodMoonRuns(String dateUtc7) {
+        if (dateUtc7 == null || dateUtc7.isBlank()) {
+            return 0;
+        }
+        int next = dailyBloodMoonRuns.merge(dateUtc7, 1, Integer::sum);
+        dirtyDailyRuns.add(dateUtc7);
+        if (!shuttingDown && !dbExecutor.isShutdown()) {
+            dbExecutor.execute(() -> upsertDailyRunSync(dateUtc7, next));
+        }
+        return next;
+    }
+
+    private void upsertDailyRunSync(String dateUtc7, int runCount) {
+        if (connection == null) {
+            return;
+        }
+        String sql = """
+                INSERT INTO daily_bloodmoon_runs (date_utc7, run_count)
+                VALUES (?, ?)
+                ON CONFLICT(date_utc7) DO UPDATE SET run_count = excluded.run_count;
+                """;
+        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+            ps.setString(1, dateUtc7);
+            ps.setInt(2, runCount);
+            ps.executeUpdate();
+            dirtyDailyRuns.remove(dateUtc7);
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "Failed saving daily blood moon run count for " + dateUtc7, e);
         }
     }
 
@@ -361,9 +418,18 @@ public final class StorageManager {
         }
         dirtyStats.clear();
 
+        List<String> pendingDailyDates = new ArrayList<>(dirtyDailyRuns);
+        dirtyDailyRuns.clear();
+
         if (!dbExecutor.isShutdown()) {
             dbExecutor.execute(() -> {
                 upsertBatchSync(pending);
+                for (String d : pendingDailyDates) {
+                    Integer c = dailyBloodMoonRuns.get(d);
+                    if (c != null) {
+                        upsertDailyRunSync(d, c);
+                    }
+                }
                 if (connection != null) {
                     try {
                         connection.close();

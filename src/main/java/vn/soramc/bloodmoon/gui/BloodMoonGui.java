@@ -120,7 +120,7 @@ public final class BloodMoonGui {
                         "<gray>Tổng quái Trăng Máu đã hạ: <#ffaa00>" + totalKills + " con",
                         "<gray>Mutant / Khổng Lồ đã hạ: <#cc33ff>" + mutantsKilled + " con",
                         "",
-                        "<gray>Thưởng mỗi kill: <gold>" + normalKillText + " <dark_gray>| <light_purple>Mutant/Khổng Lồ: <gold>" + mutantKillText,
+                        "<gray>Thưởng mỗi kill: <gold>" + normalKillText + " <dark_gray>| <light_purple>Đặc Biệt/Mutant/Khổng Lồ: <gold>" + mutantKillText,
                         "<gray>Tổng tiền đã nhận: <gold>" + String.format(Locale.US, "%,.0fđ", moneyEarned),
                         "",
                         "<gray><i>Hạ quái Trăng Máu nhận tiền trực tiếp + tăng EXP & rơi đồ hiếm!</i>"
@@ -136,10 +136,12 @@ public final class BloodMoonGui {
                 "<#cc0000><bold>☠ QUÁI ĐỘT BIẾN, KHỔNG LỒ & MACE</bold>",
                 List.of(
                         "<gray>• <red>" + equipPct + "% quái</red> mang giáp <aqua>Sắt → Netherite</aqua> & <yellow>1–5 Totem</yellow>.",
-                        "<gray>• <aqua>Chiến Thần Mace:</aqua> Bay Elytra + lao xuống đập Mace PvP.",
+                        "<gray>• <aqua>Chiến Thần Mace:</aqua> Bay Elytra + lao đập Mace (tối đa 5 độ bền giáp/đòn).",
+                        "<gray>• <green>Kỵ Sĩ Giáo & Bẫy Nhện Xe TNT:</green> Lướt giáo zig-zag & thả tơ + xe TNT.",
+                        "<gray>• <#00ccff>Đinh Ba Sét & Zombie Netherpot:</#00ccff> Ném Trident gọi sét & tự ném bình hồi máu!",
                         "<gray>• <light_purple>Phù Thủy Hỗ Trợ:</light_purple> Đi theo ném thuốc Hồi Máu / Sức Mạnh / Tàng Hình.",
-                        "<gray>• <dark_red>Quái Khổng Lồ (Titan):</dark_red> Cao to gấp 2.3–2.65x, máu cực trâu!",
-                        "<gray>• <gold>5 dòng Mutant phóng to:</gold> Zombie, Skeleton, Creeper, Spider, Enderman.",
+                        "<gray>• <dark_red>Quái Khổng Lồ (Titan):</dark_red> Cao to gấp 2.55–3.00x, máu cực trâu!",
+                        "<gray>• <gold>5 dòng Mutant & Titan:</gold> Zombie, Skeleton, Creeper, Spider, Enderman.",
                         "",
                         "<gray>• Rơi trang bị & vật phẩm hiếm + <green>x" + expMin + " đến x" + expMax + " EXP</green>!"
                 )
@@ -156,8 +158,8 @@ public final class BloodMoonGui {
                         "<gray>• <#ff0044>Quái Cảm Tử TNT:</#ff0044> Không phá block, nổ chết player <#ff3333><bold>BỎ QUA TOTEM!</bold></#ff3333>",
                         "",
                         "<green><bold>Quy tắc nhận diện Farm & Bảo vệ Nhà:</bold></green>",
-                        "<gray>• Nhà dân & Claim bình thường <green>KHÔNG bao giờ bị phá</green>.",
-                        "<gray>• Farm quái ngoài biển & farm cơ bản (kể cả Claim) <red>tự động bị phá</red>.",
+                        "<gray>• Claim GriefPrevention & Nhà dân <green>ĐƯỢC BẢO VỆ 100%</green>!",
+                        "<gray>• Giới hạn tối đa <gold>" + config.getMaxBloodMoonsPerRealDay() + " lần Trăng Máu / ngày</gold> (UTC+7).",
                         "<gray>• Khối <aqua>Spawner</aqua> của người chơi <green>LUÔN ĐƯỢC BẢO VỆ</green>!"
                 )
         ));

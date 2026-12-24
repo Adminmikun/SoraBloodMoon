@@ -90,14 +90,21 @@ public final class GearLoadoutService {
                 || mobType == BloodMobType.BUILDER
                 || mobType == BloodMobType.TNT_BOMBER
                 || mobType == BloodMobType.MACE_ELYTRA
+                || mobType == BloodMobType.SPEAR_DASHER
+                || mobType == BloodMobType.WEB_CART_BOMBER
+                || mobType == BloodMobType.LIGHTNING_DROWNED
+                || mobType == BloodMobType.NETHERPOT_ZOMBIE
                 || mobType.isBossTier();
 
         if (!forceEquip && rnd.nextDouble() > config.getEquipChance()) {
             return null;
         }
 
-        GearTier tier = rollTier(mobType.isBossTier() || mobType == BloodMobType.MACE_ELYTRA);
-        boolean enchant = rnd.nextDouble() < config.getEnchantChance() || mobType.isBossTier() || mobType == BloodMobType.MACE_ELYTRA;
+        boolean elite = mobType.isBossTier() || mobType == BloodMobType.MACE_ELYTRA
+                || mobType == BloodMobType.SPEAR_DASHER || mobType == BloodMobType.WEB_CART_BOMBER
+                || mobType == BloodMobType.LIGHTNING_DROWNED || mobType == BloodMobType.NETHERPOT_ZOMBIE;
+        GearTier tier = rollTier(elite);
+        boolean enchant = rnd.nextDouble() < config.getEnchantChance() || elite;
 
         // Equip armor (Iron tier or higher!)
         if (mobType == BloodMobType.TNT_BOMBER) {
@@ -110,6 +117,12 @@ public final class GearLoadoutService {
             eq.setChestplate(tagAsPluginGear(new ItemStack(Material.ELYTRA)));
             eq.setLeggings(makeArmor(tier, ArmorSlot.LEGGINGS, true));
             eq.setBoots(makeArmor(tier, ArmorSlot.BOOTS, true));
+        } else if (mobType == BloodMobType.NETHERPOT_ZOMBIE) {
+            // Classic Netherpot PvP kit: full enchanted Netherite armor (0% vanilla drop, never drops armor)
+            eq.setHelmet(makeNetherpotArmor(ArmorSlot.HELMET));
+            eq.setChestplate(makeNetherpotArmor(ArmorSlot.CHESTPLATE));
+            eq.setLeggings(makeNetherpotArmor(ArmorSlot.LEGGINGS));
+            eq.setBoots(makeNetherpotArmor(ArmorSlot.BOOTS));
         } else {
             boolean fullSet = mobType.isBossTier() || rnd.nextDouble() < 0.65;
             if (fullSet || rnd.nextDouble() < 0.85) {
@@ -148,6 +161,18 @@ public final class GearLoadoutService {
                 eq.setItemInMainHand(makeMace(tier));
                 eq.setItemInOffHand(tagAsPluginGear(new ItemStack(Material.WIND_CHARGE, 8)));
             }
+            case SPEAR_DASHER -> {
+                eq.setItemInMainHand(makeSpear(tier));
+                if (rnd.nextDouble() < 0.35) {
+                    eq.setItemInOffHand(tagAsPluginGear(new ItemStack(Material.SHIELD)));
+                }
+            }
+            case WEB_CART_BOMBER -> {
+                eq.setItemInMainHand(tagAsPluginGear(new ItemStack(Material.TNT_MINECART)));
+                eq.setItemInOffHand(tagAsPluginGear(new ItemStack(Material.COBWEB, 4)));
+            }
+            case LIGHTNING_DROWNED -> eq.setItemInMainHand(makeLightningTrident());
+            case NETHERPOT_ZOMBIE -> eq.setItemInMainHand(makeNetherpotSword());
             case MUTANT_SKELETON, TITAN_SKELETON -> eq.setItemInMainHand(makeBow(tier, true));
             case MUTANT_ZOMBIE, TITAN_ZOMBIE -> {
                 eq.setItemInMainHand(makeSwordOrAxe(tier, true));
@@ -322,19 +347,67 @@ public final class GearLoadoutService {
     private ItemStack makeMace(GearTier tier) {
         ItemStack mace = new ItemStack(Material.MACE);
         int densityLvl = switch (tier) {
-            case IRON -> 2;
-            case DIAMOND -> 3;
-            case NETHERITE -> 5;
+            case IRON -> 1;
+            case DIAMOND -> 1;
+            case NETHERITE -> 2;
         };
         int windBurstLvl = switch (tier) {
             case IRON -> 1;
-            case DIAMOND -> 2;
-            case NETHERITE -> 3;
+            case DIAMOND -> 1;
+            case NETHERITE -> 2;
         };
         // Note: DENSITY and BREACH are mutually exclusive in Minecraft 1.21+
         applyEnchantSafely(mace, Enchantment.DENSITY, densityLvl);
         applyEnchantSafely(mace, Enchantment.WIND_BURST, windBurstLvl);
         return tagAsPluginGear(mace);
+    }
+
+    private ItemStack makeSpear(GearTier tier) {
+        String matName = switch (tier) {
+            case IRON -> "IRON_SPEAR";
+            case DIAMOND -> "DIAMOND_SPEAR";
+            case NETHERITE -> "NETHERITE_SPEAR";
+        };
+        Material spearMat = Material.matchMaterial(matName);
+        if (spearMat == null) {
+            spearMat = Material.TRIDENT;
+        }
+        ItemStack spear = new ItemStack(spearMat);
+        int sharpLvl = switch (tier) {
+            case IRON -> 1;
+            case DIAMOND -> 2;
+            case NETHERITE -> 3;
+        };
+        applyEnchantSafely(spear, Enchantment.SHARPNESS, sharpLvl);
+        return tagAsPluginGear(spear);
+    }
+
+    private ItemStack makeLightningTrident() {
+        ItemStack trident = new ItemStack(Material.TRIDENT);
+        applyEnchantSafely(trident, Enchantment.CHANNELING, 1);
+        applyEnchantSafely(trident, Enchantment.IMPALING, 3);
+        applyEnchantSafely(trident, Enchantment.LOYALTY, 3);
+        return tagAsPluginGear(trident);
+    }
+
+    private ItemStack makeNetherpotArmor(ArmorSlot slot) {
+        Material mat = switch (slot) {
+            case HELMET -> Material.NETHERITE_HELMET;
+            case CHESTPLATE -> Material.NETHERITE_CHESTPLATE;
+            case LEGGINGS -> Material.NETHERITE_LEGGINGS;
+            case BOOTS -> Material.NETHERITE_BOOTS;
+        };
+        ItemStack item = new ItemStack(mat);
+        applyEnchantSafely(item, Enchantment.PROTECTION, 4);
+        return tagAsPluginGear(item);
+    }
+
+    private ItemStack makeNetherpotSword() {
+        ItemStack sword = new ItemStack(Material.NETHERITE_SWORD);
+        applyEnchantSafely(sword, Enchantment.SHARPNESS, 4);
+        applyEnchantSafely(sword, Enchantment.FIRE_ASPECT, 1);
+        applyEnchantSafely(sword, Enchantment.KNOCKBACK, 1);
+        return tagAsPluginGear(sword);
     }
 
     private void applyEnchantSafely(ItemStack item, Enchantment enchant, int level) {

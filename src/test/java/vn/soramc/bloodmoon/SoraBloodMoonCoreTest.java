@@ -93,12 +93,16 @@ class SoraBloodMoonCoreTest {
         st.recordMoneyEarned(2000.0, TimeUtil.todayDateKey());
         storage.saveStatsAsync(st);
 
+        assertEquals(1, storage.incrementDailyBloodMoonRuns("2026-12-25"));
+        assertEquals(2, storage.incrementDailyBloodMoonRuns("2026-12-25"));
+
         FarmZone manualZone = new FarmZone("farm-world-10-120-10", "world", 10, 120, 10, 14, 22, FarmZone.ZoneType.MANUAL_FARM, Long.MAX_VALUE, null);
         storage.saveManualZoneAsync(manualZone);
         storage.shutdown();
 
         StorageManager reloaded = new StorageManager(dbFile, logger);
         reloaded.initialize();
+        assertEquals(2, reloaded.getDailyBloodMoonRuns("2026-12-25"));
         assertNull(reloaded.getStatsIfPresent(bystanderId));
         PlayerStats loadedStats = reloaded.getStatsIfPresent(pid);
         assertNotNull(loadedStats);
@@ -133,6 +137,15 @@ class SoraBloodMoonCoreTest {
     void mobTypesAndTimeUtil() {
         assertEquals(BloodMobType.TNT_BOMBER, BloodMobType.fromString("tnt_bomber"));
         assertEquals(BloodMobType.MACE_ELYTRA, BloodMobType.fromString("mace_elytra"));
+        assertEquals(BloodMobType.SPEAR_DASHER, BloodMobType.fromString("spear_dasher"));
+        assertEquals(BloodMobType.WEB_CART_BOMBER, BloodMobType.fromString("web_cart_bomber"));
+        assertEquals(BloodMobType.TITAN_ENDERMAN, BloodMobType.fromString("titan_enderman"));
+        assertEquals(BloodMobType.LIGHTNING_DROWNED, BloodMobType.fromString("lightning_drowned"));
+        assertEquals(BloodMobType.NETHERPOT_ZOMBIE, BloodMobType.fromString("netherpot_zombie"));
+        assertTrue(BloodMobType.LIGHTNING_DROWNED.isSpecialOrBoss());
+        assertTrue(BloodMobType.NETHERPOT_ZOMBIE.isSpecialOrBoss());
+        assertTrue(BloodMobType.SPEAR_DASHER.isSpecialOrBoss());
+        assertFalse(BloodMobType.ENHANCED.isSpecialOrBoss());
         assertEquals(BloodMobType.BLOOD_WITCH, BloodMobType.fromString("blood_witch"));
         assertEquals(BloodMobType.TITAN_ZOMBIE, BloodMobType.fromString("titan_zombie"));
         assertTrue(BloodMobType.MUTANT_ZOMBIE.isMutant());

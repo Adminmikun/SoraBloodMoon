@@ -10,29 +10,41 @@ import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
+import org.bukkit.GameMode;
+import org.bukkit.entity.AbstractArrow;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
+import org.bukkit.entity.Trident;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.CreatureSpawnEvent;
 import org.bukkit.event.entity.EntityBreakDoorEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.entity.ExplosionPrimeEvent;
 import org.bukkit.event.entity.EntityResurrectEvent;
+import org.bukkit.event.entity.EntityTargetLivingEntityEvent;
 import org.bukkit.event.entity.PotionSplashEvent;
+import org.bukkit.event.entity.ProjectileHitEvent;
+import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerBedEnterEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
+import org.bukkit.event.player.PlayerItemDamageEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.server.ServiceRegisterEvent;
+import org.bukkit.event.vehicle.VehicleDamageEvent;
+import org.bukkit.event.vehicle.VehicleDestroyEvent;
+import org.bukkit.event.world.EntitiesLoadEvent;
 import vn.soramc.bloodmoon.SoraBloodMoonPlugin;
 import vn.soramc.bloodmoon.config.ConfigManager;
 import vn.soramc.bloodmoon.event.BloodMoonManager;
@@ -64,6 +76,7 @@ public final class BloodMoonListener implements Listener {
     private final BloodMoonGui gui;
 
     private final Map<UUID, Long> guiRefreshCooldown = new ConcurrentHashMap<>();
+    private final Map<UUID, Integer> armorCapHitTick = new ConcurrentHashMap<>();
 
     public BloodMoonListener(SoraBloodMoonPlugin plugin, ConfigManager config, BloodMoonManager bloodMoonManager,
                              BloodMobFactory mobFactory, MobFarmDetector farmDetector, TotemBypassManager totemBypass,
@@ -114,6 +127,12 @@ public final class BloodMoonListener implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onEntityDeath(EntityDeathEvent event) {
         LivingEntity entity = event.getEntity();
+
+        if (mobFactory.isEndPurged(entity)) {
+            event.getDrops().clear();
+            event.setDroppedExp(0);
+            return;
+        }
 
         if (entity instanceof Monster) {
             EntityDamageEvent lastDmg = entity.getLastDamageCause();
@@ -198,6 +217,64 @@ public final class BloodMoonListener implements Listener {
      * Intercepts Blood Witch support splash potions so they ONLY heal/buff Blood Moon mobs
      * (including healing Undead Zombies/Skeletons cleanly instead of damaging them with Instant Health!).
      */
+    /**
+     * Ensures even vanilla Drowned trident throws from LIGHTNING_DROWNED are tagged and non-pickupable.
+     */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onLightningTridentLaunch(ProjectileLaunchEvent event) {
+        if (!(event.getEntity() instanceof Trident trident)) {
+            return;
+        }
+        if (trident.getShooter() instanceof Entity shooter
+                && mobFactory.getMobType(shooter) == BloodMobType.LIGHTNING_DROWNED) {
+            trident.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
+            mobFactory.tagLightningTrident(trident);
+        }
+    }
+
+    /**
+     * Strikes claim-safe, fire-free visual lightning + controlled AoE damage when a Lightning Drowned's trident lands.
+     */
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onLightningTridentHit(ProjectileHitEvent event) {
+        Projectile proj = event.getEntity();
+        if (!mobFactory.isLightningTrident(proj)) {
+            return;
+        }
+        var hitLoc = event.getHitEntity() != null
+                ? event.getHitEntity().getLocation()
+                : proj.getLocation();
+        var world = hitLoc.getWorld();
+        Entity shooter = proj.getShooter() instanceof Entity s ? s : null;
+        proj.remove();
+        if (world == null) {
+            return;
+        }
+
+        // Visual-only lightning: zero fire, zero block/claim damage, zero Villager/Creeper conversion!
+        world.strikeLightningEffect(hitLoc);
+        world.playSound(hitLoc, Sound.ITEM_TRIDENT_THUNDER, 1.15f, 1.05f);
+        world.spawnParticle(Particle.ELECTRIC_SPARK, hitLoc.clone().add(0, 1.0, 0), 22, 0.7, 0.7, 0.7, 0.12);
+
+        double radius = config.getLightningDrownedStrikeRadius();
+        double radiusSq = radius * radius;
+        double strikeDmg = config.getLightningDrownedStrikeDamage();
+
+        for (Player player : world.getPlayers()) {
+            if (!player.isValid() || player.isDead() || player.isInvulnerable()) continue;
+            if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) continue;
+            if (!farmDetector.isLocationEligible(player.getLocation())) continue;
+            if (player.getLocation().distanceSquared(hitLoc) > radiusSq) continue;
+
+            if (shooter != null && shooter.isValid()) {
+                player.damage(strikeDmg, shooter);
+            } else {
+                player.damage(strikeDmg);
+            }
+            plugin.getMessageManager().sendActionBar(player, "combat.lightning-trident-hit", Map.of());
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPotionSplash(PotionSplashEvent event) {
         String kind = mobFactory.getSupportPotionKind(event.getPotion());
@@ -276,8 +353,34 @@ public final class BloodMoonListener implements Listener {
      * Enforces Farm-Only & Spawner-Safe block destruction on all Blood Moon mob/projectile explosions.
      */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onTempCartPrime(ExplosionPrimeEvent event) {
+        if (mobFactory.isTempWebCart(event.getEntity())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onTempCartDamage(VehicleDamageEvent event) {
+        if (mobFactory.isTempWebCart(event.getVehicle())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onTempCartDestroy(VehicleDestroyEvent event) {
+        if (mobFactory.isTempWebCart(event.getVehicle())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onEntityExplode(EntityExplodeEvent event) {
         Entity entity = event.getEntity();
+        if (mobFactory.isTempWebCart(entity)) {
+            event.blockList().clear();
+            event.setCancelled(true);
+            return;
+        }
         boolean isBloodMobBlast = mobFactory.isBloodMoonMob(entity);
         if (!isBloodMobBlast && entity instanceof Projectile proj && proj.getShooter() instanceof Entity shooter) {
             isBloodMobBlast = mobFactory.isBloodMoonMob(shooter);
@@ -314,6 +417,63 @@ public final class BloodMoonListener implements Listener {
         }
     }
 
+    /**
+     * Prevents remaining Blood Moon mobs from targeting/chasing players once Blood Moon has ended,
+     * and kills any stray mob that survived in an unloaded chunk.
+     */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onBloodMobTarget(EntityTargetLivingEntityEvent event) {
+        if (event.getTarget() == null) {
+            return;
+        }
+        if (!(event.getEntity() instanceof LivingEntity living) || !mobFactory.isBloodMoonMob(living)) {
+            return;
+        }
+        if (mobFactory.isEndPurged(living)) {
+            event.setCancelled(true);
+            return;
+        }
+        if (!bloodMoonManager.isBloodMoonActive(living.getWorld())
+                && !mobFactory.isAdminTestSpawn(living)) {
+            event.setCancelled(true);
+            if (config.isDespawnSpecialMobsOnEnd()) {
+                bloodMoonManager.killRemainingBloodMoonMob(living);
+            }
+        }
+    }
+
+    /**
+     * Cleans up any Blood Moon mobs or temporary TNT carts that were in unloaded chunks when Blood Moon ended.
+     */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onEntitiesLoad(EntitiesLoadEvent event) {
+        if (!config.isDespawnSpecialMobsOnEnd()) {
+            return;
+        }
+        var world = event.getWorld();
+        if (!config.isWorldAllowed(world.getName()) || bloodMoonManager.isBloodMoonActive(world)) {
+            return;
+        }
+        for (Entity entity : event.getEntities()) {
+            if (mobFactory.isTempWebCart(entity)) {
+                entity.remove();
+                continue;
+            }
+            if (entity instanceof LivingEntity living
+                    && mobFactory.isBloodMoonMob(living)
+                    && !mobFactory.isAdminTestSpawn(living)) {
+                mobFactory.clearTotems(living);
+                mobFactory.markEndPurged(living);
+                if (living instanceof org.bukkit.entity.Mob mob) {
+                    mob.setTarget(null);
+                    mob.setAware(false);
+                }
+                living.setAI(false);
+                Bukkit.getScheduler().runTask(plugin, () -> bloodMoonManager.killRemainingBloodMoonMob(living));
+            }
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBedEnter(PlayerBedEnterEvent event) {
         if (!config.isDisableBedSleep()) {
@@ -331,6 +491,64 @@ public final class BloodMoonListener implements Listener {
         bloodMoonManager.syncPlayerBossBar(event.getPlayer());
     }
 
+    /**
+     * Tracks hits dealt by Blood Moon mobs to players so armor durability loss can be capped
+     * without reducing incoming combat damage.
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBloodMoonDamagePlayer(EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player player)) {
+            return;
+        }
+        Entity damager = event.getDamager();
+        Entity attacker = damager;
+        if (damager instanceof Projectile proj && proj.getShooter() instanceof Entity shooter) {
+            attacker = shooter;
+        }
+        if (mobFactory.getMobType(attacker) == BloodMobType.MACE_ELYTRA) {
+            armorCapHitTick.put(player.getUniqueId(), Bukkit.getCurrentTick());
+        } else {
+            armorCapHitTick.remove(player.getUniqueId());
+        }
+    }
+
+    /**
+     * Caps armor durability damage taken specifically from MACE_ELYTRA mobs so players still take
+     * full combat damage without shredding their armor durability.
+     */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onPlayerArmorItemDamage(PlayerItemDamageEvent event) {
+        int maxDurabilityDmg = config.getMaceMaxArmorDurabilityDamagePerHit();
+        if (maxDurabilityDmg < 0) {
+            return;
+        }
+        Player player = event.getPlayer();
+        Integer hitTick = armorCapHitTick.get(player.getUniqueId());
+        if (hitTick == null || Math.abs(Bukkit.getCurrentTick() - hitTick) > 1) {
+            return;
+        }
+        if (!isEquippedArmorPiece(player, event.getItem())) {
+            return;
+        }
+        if (maxDurabilityDmg == 0) {
+            event.setCancelled(true);
+        } else if (event.getDamage() > maxDurabilityDmg) {
+            event.setDamage(maxDurabilityDmg);
+        }
+    }
+
+    private boolean isEquippedArmorPiece(Player player, ItemStack damagedItem) {
+        if (damagedItem == null || damagedItem.getType().isAir()) {
+            return false;
+        }
+        for (ItemStack armor : player.getInventory().getArmorContents()) {
+            if (armor != null && (armor == damagedItem || armor.equals(damagedItem))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
@@ -339,6 +557,7 @@ public final class BloodMoonListener implements Listener {
         totemBypass.clear(uuid);
         farmDetector.clearPlayerCooldown(uuid);
         guiRefreshCooldown.remove(uuid);
+        armorCapHitTick.remove(uuid);
     }
 
     @EventHandler

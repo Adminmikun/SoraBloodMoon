@@ -163,8 +163,11 @@ public final class MobFarmDetector {
             return;
         }
 
-        // Inside a GriefPrevention claim, require clear farm structure OR farm-cause death confirmation
+        // Inside a GriefPrevention claim: skip entirely when claim breaking is disabled, otherwise require farm proof
         boolean inClaim = gpHook.isInClaim(loc);
+        if (inClaim && !config.isAllowBreakingInClaims()) {
+            return;
+        }
         if (inClaim && !profile.hasFarmEvidence() && !farmCause) {
             return;
         }
@@ -178,6 +181,9 @@ public final class MobFarmDetector {
      */
     public boolean recordTrappedMob(Location mobLoc, Location playerLoc, UUID mobId) {
         if (mobLoc == null || mobLoc.getWorld() == null || !isLocationEligible(mobLoc)) {
+            return false;
+        }
+        if (!config.isAllowBreakingInClaims() && gpHook.isInClaim(mobLoc)) {
             return false;
         }
 
@@ -260,6 +266,9 @@ public final class MobFarmDetector {
         if (mat.getHardness() < 0.0f) {
             return false;
         }
+        if (!config.isAllowBreakingInClaims() && gpHook.isInClaim(block.getLocation())) {
+            return false;
+        }
         if (config.isProtectContainers() && block.getState(false) instanceof Container) {
             return false;
         }
@@ -289,7 +298,24 @@ public final class MobFarmDetector {
         if (!replaceable) {
             return false;
         }
+        if (!config.isAllowBreakingInClaims() && gpHook.isInClaim(block.getLocation())) {
+            return false;
+        }
         return isInActiveFarmZone(block.getLocation());
+    }
+
+    /**
+     * Checks whether a Web+TNT Cart mob can place a temporary Cobweb here.
+     * Strictly requires AIR, eligible world/outside spawn safe radius, and NEVER inside a GriefPrevention claim.
+     */
+    public boolean canMobPlaceTempCobweb(Block block) {
+        if (block == null || !block.getType().isAir()) {
+            return false;
+        }
+        if (!isLocationEligible(block.getLocation())) {
+            return false;
+        }
+        return config.isAllowBreakingInClaims() || !gpHook.isInClaim(block.getLocation());
     }
 
     /**
@@ -687,7 +713,8 @@ public final class MobFarmDetector {
         int deathScore = countNearbyDeathScore(loc, now);
         int trapped = countNearbyTrappedMobs(loc, now);
         StructureProfile profile = analyzeStructure(loc);
-        boolean breachAllowed = worldAllowed && !inSpawn && safeZone == null && farmZone != null;
+        boolean breachAllowed = worldAllowed && !inSpawn && safeZone == null && farmZone != null
+                && (!inClaim || config.isAllowBreakingInClaims());
         return new ScanReport(worldAllowed, inSpawn, inClaim, owner, farmZone, safeZone, deathScore, trapped, profile, breachAllowed);
     }
 

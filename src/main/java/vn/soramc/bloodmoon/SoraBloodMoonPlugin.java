@@ -161,4 +161,8 @@ public final class SoraBloodMoonPlugin extends JavaPlugin {
     public BloodMoonManager getBloodMoonManager() {
         return bloodMoonManager;
     }
+
+    public ApocalypseAIController getApocalypseAIController() {
+        return apocalypseAI;
+    }
 }

@@ -12,6 +12,8 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.Damageable;
 import org.bukkit.inventory.meta.FireworkMeta;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.meta.PotionMeta;
+import org.bukkit.potion.PotionType;
 import vn.soramc.bloodmoon.SoraBloodMoonPlugin;
 import vn.soramc.bloodmoon.config.ConfigManager;
 import vn.soramc.bloodmoon.config.MessageManager;
@@ -57,12 +59,16 @@ public final class RewardManager {
     }
 
     public void handleBloodMoonMobDeath(EntityDeathEvent event, LivingEntity mob, BloodMobType mobType) {
-        // Hard anti-farm/anti-dupe guard: Blood Moon mobs NEVER drop Mace, Elytra, Totem, or Wind Charge
+        // Hard anti-farm/anti-dupe guard: Blood Moon mobs NEVER drop Mace, Elytra, Totem, Wind Charge, Spear, TNT Minecart, or Cobweb
         event.getDrops().removeIf(item -> item != null && (
                 item.getType() == Material.MACE
                 || item.getType() == Material.ELYTRA
                 || item.getType() == Material.TOTEM_OF_UNDYING
                 || item.getType() == Material.WIND_CHARGE
+                || item.getType() == Material.TNT_MINECART
+                || item.getType() == Material.COBWEB
+                || item.getType() == Material.TRIDENT
+                || item.getType().name().endsWith("_SPEAR")
         ));
 
         Player killer = mob.getKiller();
@@ -95,6 +101,16 @@ public final class RewardManager {
                 int maxAmt = config.getMaceFireworkDropMax();
                 int amt = minAmt >= maxAmt ? minAmt : rnd.nextInt(minAmt, maxAmt + 1);
                 event.getDrops().add(createFlightFirework(amt, config.getMaceFireworkFlightPower()));
+            }
+        } else if (mobType == BloodMobType.NETHERPOT_ZOMBIE) {
+            // Netherpot zombies NEVER drop free Prot IV Netherite gear — at most Splash Healing II potions
+            if (rnd.nextDouble() < config.getNetherpotPotionDropChance()) {
+                int minAmt = config.getNetherpotPotionDropMin();
+                int maxAmt = config.getNetherpotPotionDropMax();
+                int amt = minAmt >= maxAmt ? minAmt : rnd.nextInt(minAmt, maxAmt + 1);
+                for (int i = 0; i < amt; i++) {
+                    event.getDrops().add(createSplashHealingPotion());
+                }
             }
         } else {
             if (config.isEquipmentDropEnabled() && rnd.nextDouble() < config.getEquipmentDropChance(bossTier)) {
@@ -216,12 +232,23 @@ public final class RewardManager {
         }
         Material mat = item.getType();
         if (mat == Material.TNT || mat == Material.FLINT_AND_STEEL || mat == Material.TOTEM_OF_UNDYING
-                || mat == Material.ELYTRA || mat == Material.MACE || mat == Material.WIND_CHARGE || mat.isBlock()) {
+                || mat == Material.ELYTRA || mat == Material.MACE || mat == Material.WIND_CHARGE
+                || mat == Material.TNT_MINECART || mat == Material.COBWEB || mat == Material.TRIDENT
+                || mat.name().endsWith("_SPEAR") || mat.isBlock()) {
             return;
         }
         if (mat.getMaxDurability() > 0) {
             list.add(item);
         }
+    }
+
+    private ItemStack createSplashHealingPotion() {
+        ItemStack pot = new ItemStack(Material.SPLASH_POTION, 1);
+        if (pot.getItemMeta() instanceof PotionMeta pm) {
+            pm.setBasePotionType(PotionType.STRONG_HEALING);
+            pot.setItemMeta(pm);
+        }
+        return pot;
     }
 
     private ItemStack createFlightFirework(int amount, int power) {

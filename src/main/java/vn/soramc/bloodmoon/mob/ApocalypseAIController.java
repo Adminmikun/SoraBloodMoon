@@ -16,9 +16,12 @@ import org.bukkit.block.Block;
 import org.bukkit.damage.DamageSource;
 import org.bukkit.damage.DamageType;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.entity.AbstractArrow;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Trident;
 import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.scheduler.BukkitTask;
@@ -28,6 +31,7 @@ import vn.soramc.bloodmoon.SoraBloodMoonPlugin;
 import vn.soramc.bloodmoon.config.ConfigManager;
 import vn.soramc.bloodmoon.farm.MobFarmDetector;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -64,6 +68,28 @@ public final class ApocalypseAIController {
         int airTicks;
     }
 
+    private static final class SpearState {
+        int phase; // 0 = idle/ready, 1 = forward lunge dash, 2 = zig-zag strafe dash
+        int phaseTicks;
+        int strafeSign = 1;
+        boolean hitThisDash;
+        long nextDashMillis;
+    }
+
+    private record TempCobweb(World world, int x, int y, int z, long expireMillis) {}
+
+    private static final class ActiveWebCart {
+        final Entity cart;
+        final UUID ownerMobId;
+        int ticksLeft;
+
+        ActiveWebCart(Entity cart, UUID ownerMobId, int ticksLeft) {
+            this.cart = cart;
+            this.ownerMobId = ownerMobId;
+            this.ticksLeft = ticksLeft;
+        }
+    }
+
     private final SoraBloodMoonPlugin plugin;
     private final ConfigManager config;
     private final BloodMobFactory factory;
@@ -75,6 +101,14 @@ public final class ApocalypseAIController {
     private final Map<UUID, Long> placeCooldownUntil = new HashMap<>();
     private final Map<UUID, Integer> tntFuseRemaining = new HashMap<>();
     private final Map<UUID, MaceState> maceStates = new HashMap<>();
+    private final Map<UUID, SpearState> spearStates = new HashMap<>();
+    private final Map<UUID, Long> webCartCooldownUntil = new HashMap<>();
+    private final Map<UUID, Long> lightningTridentCooldownUntil = new HashMap<>();
+    private final Map<UUID, Long> netherpotPotCooldownUntil = new HashMap<>();
+    private final Map<UUID, Long> netherpotDebuffCooldownUntil = new HashMap<>();
+    private final Map<UUID, Long> netherpotBuffCooldownUntil = new HashMap<>();
+    private final List<TempCobweb> tempCobwebs = new ArrayList<>();
+    private final List<ActiveWebCart> activeWebCarts = new ArrayList<>();
 
     private BukkitTask aiTask;
     private long tickCounter = 0L;
@@ -107,10 +141,70 @@ public final class ApocalypseAIController {
         placeCooldownUntil.clear();
         tntFuseRemaining.clear();
         maceStates.clear();
+        spearStates.clear();
+        webCartCooldownUntil.clear();
+        lightningTridentCooldownUntil.clear();
+        netherpotPotCooldownUntil.clear();
+        netherpotDebuffCooldownUntil.clear();
+        netherpotBuffCooldownUntil.clear();
+        for (TempCobweb web : tempCobwebs) {
+            clearTempCobweb(web);
+        }
+        tempCobwebs.clear();
+        for (ActiveWebCart ac : activeWebCarts) {
+            if (ac.cart != null && ac.cart.isValid()) {
+                ac.cart.remove();
+            }
+        }
+        activeWebCarts.clear();
+    }
+
+    /**
+     * Clears active mining cracks, temporary cobwebs, active TNT minecarts, and AI combat states
+     * in a world immediately when Blood Moon ends.
+     */
+    public void clearWorldState(World world) {
+        if (world == null) {
+            return;
+        }
+        UUID worldId = world.getUID();
+        miningStates.entrySet().removeIf(entry -> {
+            MiningState st = entry.getValue();
+            if (st.blockLoc != null && st.blockLoc.getWorld() != null && st.blockLoc.getWorld().getUID().equals(worldId)) {
+                clearBlockDamage(st);
+                return true;
+            }
+            return false;
+        });
+        tempCobwebs.removeIf(web -> web.world() != null && web.world().getUID().equals(worldId) && clearTempCobweb(web));
+        activeWebCarts.removeIf(ac -> {
+            if (ac.cart == null || !ac.cart.isValid()) {
+                return true;
+            }
+            if (ac.cart.getWorld().getUID().equals(worldId)) {
+                ac.cart.remove();
+                return true;
+            }
+            return false;
+        });
+        for (Entity entity : world.getEntitiesByClass(Monster.class)) {
+            UUID id = entity.getUniqueId();
+            movementSamples.remove(id);
+            placeCooldownUntil.remove(id);
+            tntFuseRemaining.remove(id);
+            maceStates.remove(id);
+            spearStates.remove(id);
+            webCartCooldownUntil.remove(id);
+            lightningTridentCooldownUntil.remove(id);
+            netherpotPotCooldownUntil.remove(id);
+            netherpotDebuffCooldownUntil.remove(id);
+            netherpotBuffCooldownUntil.remove(id);
+        }
     }
 
     private void tick(int stepTicks) {
         tickCounter += stepTicks;
+        tickTempCobwebsAndCarts(stepTicks);
         Set<UUID> seenAlive = new HashSet<>();
         double targetRange = config.getApocalypseTargetRange();
         double targetRangeSq = targetRange * targetRange;
@@ -139,7 +233,12 @@ public final class ApocalypseAIController {
                 if (mobType == null) {
                     continue;
                 }
-                if (!bloodMoonActive && mobType == BloodMobType.ENHANCED) {
+                if (!bloodMoonActive && !factory.isAdminTestSpawn(mob)) {
+                    if (config.isDespawnSpecialMobsOnEnd()) {
+                        plugin.getBloodMoonManager().killRemainingBloodMoonMob(mob);
+                    } else if (mob.getTarget() instanceof Player) {
+                        mob.setTarget(null);
+                    }
                     continue;
                 }
 
@@ -152,6 +251,9 @@ public final class ApocalypseAIController {
                     if (mobType == BloodMobType.MACE_ELYTRA) {
                         maceStates.remove(mobId);
                         mob.setGliding(false);
+                        mob.setFallDistance(0.0f);
+                    } else if (mobType == BloodMobType.SPEAR_DASHER) {
+                        spearStates.remove(mobId);
                     }
                     continue;
                 }
@@ -166,6 +268,22 @@ public final class ApocalypseAIController {
                 }
                 if (mobType == BloodMobType.MACE_ELYTRA) {
                     tickMaceElytra(mob, target, stepTicks);
+                    continue;
+                }
+                if (mobType == BloodMobType.SPEAR_DASHER) {
+                    tickSpearDasher(mob, target, stepTicks);
+                    continue;
+                }
+                if (mobType == BloodMobType.WEB_CART_BOMBER) {
+                    tickWebCartBomber(mob, target);
+                    continue;
+                }
+                if (mobType == BloodMobType.LIGHTNING_DROWNED) {
+                    tickLightningDrowned(mob, target);
+                    continue;
+                }
+                if (mobType == BloodMobType.NETHERPOT_ZOMBIE) {
+                    tickNetherpotZombie(mob, target);
                     continue;
                 }
 
@@ -193,6 +311,12 @@ public final class ApocalypseAIController {
         placeCooldownUntil.keySet().retainAll(seenAlive);
         tntFuseRemaining.keySet().retainAll(seenAlive);
         maceStates.keySet().retainAll(seenAlive);
+        spearStates.keySet().retainAll(seenAlive);
+        webCartCooldownUntil.keySet().retainAll(seenAlive);
+        lightningTridentCooldownUntil.keySet().retainAll(seenAlive);
+        netherpotPotCooldownUntil.keySet().retainAll(seenAlive);
+        netherpotDebuffCooldownUntil.keySet().retainAll(seenAlive);
+        netherpotBuffCooldownUntil.keySet().retainAll(seenAlive);
     }
 
     private Player resolveTargetPlayer(Monster mob, List<Player> players, double maxRangeSq) {
@@ -677,6 +801,8 @@ public final class ApocalypseAIController {
             st.diving = false;
             st.airTicks = 0;
             mob.setGliding(false);
+            // Reset fall distance so vanilla Minecraft doesn't stack a second Mace Smash hit on the same dive
+            mob.setFallDistance(0.0f);
             mob.swingMainHand();
 
             world.playSound(mLoc, Sound.ITEM_MACE_SMASH_GROUND_HEAVY, 1.35f, 0.95f);
@@ -686,7 +812,6 @@ public final class ApocalypseAIController {
             if (farmDetector.isLocationEligible(tLoc) && !target.isInvulnerable()
                     && target.getGameMode() != GameMode.CREATIVE && target.getGameMode() != GameMode.SPECTATOR) {
                 double poolBefore = target.getHealth() + target.getAbsorptionAmount();
-                target.setNoDamageTicks(0);
                 target.damage(smashDamage, mob);
                 if (!target.isDead() && target.isValid()
                         && (target.getHealth() + target.getAbsorptionAmount()) < poolBefore - 0.001) {
@@ -706,6 +831,311 @@ public final class ApocalypseAIController {
             st.diving = false;
             st.airTicks = 0;
             mob.setGliding(false);
+            mob.setFallDistance(0.0f);
+        }
+    }
+
+    /**
+     * Spear Dasher PvP AI:
+     * Executes rapid forward piercing dashes through the player followed by zig-zag side-strafe dashes
+     * ("lướt đi lướt lại") with wind/sweep trails.
+     */
+    private void tickSpearDasher(Monster mob, Player target, int stepTicks) {
+        UUID id = mob.getUniqueId();
+        SpearState st = spearStates.computeIfAbsent(id, k -> new SpearState());
+        Location mLoc = mob.getLocation();
+        Location tLoc = target.getLocation();
+        World world = mLoc.getWorld();
+        if (world == null || !world.equals(tLoc.getWorld())) {
+            return;
+        }
+        double dist = mLoc.distance(tLoc);
+        long now = System.currentTimeMillis();
+
+        if (st.phase == 0) {
+            if (now >= st.nextDashMillis && dist <= 18.0 && dist >= 2.0
+                    && farmDetector.isLocationEligible(tLoc) && mob.hasLineOfSight(target)) {
+                st.phase = 1;
+                st.phaseTicks = 0;
+                st.hitThisDash = false;
+                st.nextDashMillis = now + config.getSpearDashCooldownSeconds() * 1000L;
+
+                Vector dir = tLoc.toVector().subtract(mLoc.toVector()).setY(0);
+                if (dir.lengthSquared() < 0.01) dir = new Vector(1, 0, 0);
+                dir.normalize().multiply(config.getSpearDashSpeed()).setY(0.22);
+                mob.setVelocity(dir);
+                mob.swingMainHand();
+                world.playSound(mLoc, Sound.ITEM_TRIDENT_RIPTIDE_2, 1.0f, 1.25f);
+                world.spawnParticle(Particle.CLOUD, mLoc.clone().add(0, 0.9, 0), 10, 0.3, 0.3, 0.3, 0.05);
+            }
+            return;
+        }
+
+        st.phaseTicks += stepTicks;
+        if (st.phase == 1) {
+            world.spawnParticle(Particle.SWEEP_ATTACK, mLoc.clone().add(0, 1.0, 0), 1, 0.2, 0.2, 0.2, 0);
+            if (!st.hitThisDash && dist <= 2.8) {
+                st.hitThisDash = true;
+                if (farmDetector.isLocationEligible(tLoc) && !target.isInvulnerable()
+                        && target.getGameMode() != GameMode.CREATIVE && target.getGameMode() != GameMode.SPECTATOR) {
+                    double poolBefore = target.getHealth() + target.getAbsorptionAmount();
+                    target.damage(config.getSpearDashDamage(), mob);
+                    if (!target.isDead() && target.isValid()
+                            && (target.getHealth() + target.getAbsorptionAmount()) < poolBefore - 0.001) {
+                        Vector knock = tLoc.toVector().subtract(mLoc.toVector()).setY(0);
+                        if (knock.lengthSquared() < 0.01) knock = new Vector(0, 0, 1);
+                        target.setVelocity(knock.normalize().multiply(0.85).setY(0.32));
+                        plugin.getMessageManager().sendActionBar(target, "combat.spear-dash-hit", Map.of());
+                    }
+                }
+            }
+            if (st.phaseTicks >= 12 || st.hitThisDash) {
+                // Immediately zig-zag strafe dash ("lướt qua lướt lại")
+                st.phase = 2;
+                st.phaseTicks = 0;
+                st.strafeSign = -st.strafeSign;
+                Vector toTarget = tLoc.toVector().subtract(mLoc.toVector()).setY(0);
+                if (toTarget.lengthSquared() < 0.01) toTarget = new Vector(1, 0, 0);
+                toTarget.normalize();
+                Vector side = new Vector(-toTarget.getZ() * st.strafeSign, 0, toTarget.getX() * st.strafeSign);
+                Vector strafeVel = side.multiply(config.getSpearStrafeSpeed())
+                        .add(toTarget.multiply(-0.35))
+                        .setY(0.24);
+                mob.setVelocity(strafeVel);
+                world.playSound(mLoc, Sound.ITEM_TRIDENT_RIPTIDE_1, 0.85f, 1.35f);
+                world.spawnParticle(Particle.CLOUD, mLoc.clone().add(0, 0.8, 0), 8, 0.25, 0.2, 0.25, 0.06);
+            }
+        } else {
+            world.spawnParticle(Particle.CLOUD, mLoc.clone().add(0, 0.7, 0), 3, 0.15, 0.15, 0.15, 0.02);
+            if (st.phaseTicks >= 10) {
+                st.phase = 0;
+                st.phaseTicks = 0;
+            }
+        }
+    }
+
+    /**
+     * Web + TNT Minecart Bomber AI:
+     * Places a temporary Cobweb at the player's feet (strictly outside GriefPrevention claims)
+     * and launches an invulnerable TNT Minecart that detonates with zero block breaking.
+     */
+    private void tickWebCartBomber(Monster mob, Player target) {
+        UUID id = mob.getUniqueId();
+        long now = System.currentTimeMillis();
+        if (now < webCartCooldownUntil.getOrDefault(id, 0L)) {
+            return;
+        }
+        Location mLoc = mob.getLocation();
+        Location tLoc = target.getLocation();
+        World world = mLoc.getWorld();
+        if (world == null || !world.equals(tLoc.getWorld())) {
+            return;
+        }
+        double dist = mLoc.distance(tLoc);
+        if (dist > 12.0 || dist < 1.5 || !mob.hasLineOfSight(target) || !farmDetector.isLocationEligible(tLoc)) {
+            return;
+        }
+
+        webCartCooldownUntil.put(id, now + config.getWebCartComboCooldownSeconds() * 1000L);
+        mob.swingMainHand();
+
+        // 1. Place temporary Cobweb at target's feet (NEVER inside GriefPrevention claims!)
+        Block feetBlock = tLoc.getBlock();
+        if (farmDetector.canMobPlaceTempCobweb(feetBlock)) {
+            feetBlock.setType(Material.COBWEB, false);
+            long expire = now + config.getWebCartWebDurationSeconds() * 1000L;
+            tempCobwebs.add(new TempCobweb(world, feetBlock.getX(), feetBlock.getY(), feetBlock.getZ(), expire));
+            world.playSound(tLoc, Sound.BLOCK_COBWEB_PLACE, 1.1f, 0.9f);
+            plugin.getMessageManager().sendActionBar(target, "combat.web-cart-trap", Map.of());
+        } else {
+            // Inside claim or non-air: apply brief slowness instead of placing any block
+            target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 50, 2, true, true));
+        }
+
+        // 2. Launch an invulnerable visual TNT Minecart toward target (detonates cleanly with zero block damage)
+        Location spawnLoc = mLoc.clone().add(0, 0.6, 0);
+        Entity cart = world.spawnEntity(spawnLoc, EntityType.TNT_MINECART);
+        factory.tagTempWebCart(cart);
+        cart.setInvulnerable(true);
+        cart.setPersistent(false);
+        Vector vel = tLoc.clone().add(0, 0.4, 0).toVector().subtract(spawnLoc.toVector());
+        if (vel.lengthSquared() < 0.01) vel = new Vector(0, 0.2, 0);
+        cart.setVelocity(vel.normalize().multiply(Math.min(1.15, Math.max(0.55, dist * 0.14))).setY(0.28));
+        world.playSound(mLoc, Sound.ENTITY_TNT_PRIMED, 1.1f, 1.15f);
+        activeWebCarts.add(new ActiveWebCart(cart, id, 22));
+    }
+
+    /**
+     * Lightning Drowned AI:
+     * Throws PDC-tagged Lightning Tridents (non-pickupable) that summon claim-safe, fire-free lightning bolts on impact.
+     */
+    private void tickLightningDrowned(Monster mob, Player target) {
+        UUID id = mob.getUniqueId();
+        long now = System.currentTimeMillis();
+        if (now < lightningTridentCooldownUntil.getOrDefault(id, 0L)) {
+            return;
+        }
+        Location mLoc = mob.getEyeLocation();
+        Location tLoc = target.getLocation().clone().add(0, 1.0, 0);
+        World world = mLoc.getWorld();
+        if (world == null || !world.equals(tLoc.getWorld())) {
+            return;
+        }
+        double dist = mLoc.distance(tLoc);
+        if (dist < 3.5 || dist > 22.0 || !mob.hasLineOfSight(target) || !farmDetector.isLocationEligible(tLoc)) {
+            return;
+        }
+        lightningTridentCooldownUntil.put(id, now + config.getLightningDrownedThrowCooldownSeconds() * 1000L);
+
+        Vector dir = tLoc.toVector().subtract(mLoc.toVector());
+        if (dir.lengthSquared() < 0.01) {
+            return;
+        }
+        dir.normalize().multiply(1.65).add(new Vector(0, Math.min(0.32, dist * 0.018), 0));
+        Trident trident = mob.launchProjectile(Trident.class, dir);
+        trident.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
+        factory.tagLightningTrident(trident);
+        mob.swingMainHand();
+        world.playSound(mLoc, Sound.ITEM_TRIDENT_THROW, 1.1f, 0.95f);
+        world.spawnParticle(Particle.ELECTRIC_SPARK, mLoc, 10, 0.25, 0.25, 0.25, 0.08);
+    }
+
+    /**
+     * Netherpot Zombie PvP AI:
+     * Maintains Speed II / Strength II / Fire Resistance buffs, splashes self-heal pots when below 55% HP
+     * (safely healing Undead without Instant Health inversion), and throws Weakness/Slowness debuffs + PvP lunges.
+     */
+    private void tickNetherpotZombie(Monster mob, Player target) {
+        UUID id = mob.getUniqueId();
+        long now = System.currentTimeMillis();
+        Location mLoc = mob.getLocation();
+        Location tLoc = target.getLocation();
+        World world = mLoc.getWorld();
+        if (world == null || !world.equals(tLoc.getWorld())) {
+            return;
+        }
+
+        if (now >= netherpotBuffCooldownUntil.getOrDefault(id, 0L)) {
+            netherpotBuffCooldownUntil.put(id, now + 12_000L);
+            mob.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 320, 1, true, true));
+            mob.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, 320, 1, true, true));
+            mob.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, 320, 0, true, false));
+            world.spawnParticle(Particle.WITCH, mLoc.clone().add(0, 1.2, 0), 8, 0.35, 0.5, 0.35, 0.03);
+        }
+
+        AttributeInstance maxAttr = mob.getAttribute(Attribute.MAX_HEALTH);
+        double maxHp = maxAttr != null ? maxAttr.getValue() : 20.0;
+        if (mob.getHealth() <= maxHp * 0.55
+                && factory.getRemainingNetherpots(mob) > 0
+                && now >= netherpotPotCooldownUntil.getOrDefault(id, 0L)) {
+            netherpotPotCooldownUntil.put(id, now + config.getNetherpotPotCooldownSeconds() * 1000L);
+            int left = factory.decrementNetherpots(mob);
+            double healAmt = Math.max(8.0, maxHp * config.getNetherpotHealPercent());
+            mob.setHealth(Math.min(maxHp, mob.getHealth() + healAmt));
+            mob.swingOffHand();
+            world.playSound(mLoc, Sound.ENTITY_SPLASH_POTION_BREAK, 1.15f, 1.05f);
+            world.spawnParticle(Particle.HEART, mLoc.clone().add(0, 1.4, 0), 10, 0.45, 0.4, 0.45, 0.05);
+            world.spawnParticle(Particle.WITCH, mLoc.clone().add(0, 1.0, 0), 14, 0.4, 0.4, 0.4, 0.04);
+
+            double notifySq = 18.0 * 18.0;
+            for (Player p : world.getPlayers()) {
+                if (p.getLocation().distanceSquared(mLoc) <= notifySq) {
+                    plugin.getMessageManager().sendActionBar(p, "combat.netherpot-heal", Map.of("left", String.valueOf(left)));
+                }
+            }
+        }
+
+        double dist = mLoc.distance(tLoc);
+        if (dist >= 2.0 && dist <= 8.5
+                && now >= netherpotDebuffCooldownUntil.getOrDefault(id, 0L)
+                && mob.hasLineOfSight(target)
+                && farmDetector.isLocationEligible(tLoc)) {
+            netherpotDebuffCooldownUntil.put(id, now + config.getNetherpotDebuffCooldownSeconds() * 1000L);
+            mob.swingOffHand();
+            world.playSound(tLoc, Sound.ENTITY_SPLASH_POTION_BREAK, 1.1f, 0.85f);
+            world.spawnParticle(Particle.WITCH, tLoc.clone().add(0, 1.0, 0), 16, 0.5, 0.5, 0.5, 0.05);
+            if (!target.isInvulnerable()
+                    && target.getGameMode() != GameMode.CREATIVE && target.getGameMode() != GameMode.SPECTATOR) {
+                target.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, 80, 0, true, true));
+                target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 60, 0, true, true));
+                plugin.getMessageManager().sendActionBar(target, "combat.netherpot-debuff", Map.of());
+            }
+            Vector lunge = tLoc.toVector().subtract(mLoc.toVector()).setY(0);
+            if (lunge.lengthSquared() > 0.01) {
+                mob.setVelocity(lunge.normalize().multiply(0.75).setY(0.32));
+                world.spawnParticle(Particle.CRIT, mLoc.clone().add(0, 1.0, 0), 8, 0.3, 0.3, 0.3, 0.08);
+            }
+        }
+    }
+
+    private void tickTempCobwebsAndCarts(int stepTicks) {
+        long now = System.currentTimeMillis();
+        tempCobwebs.removeIf(web -> now >= web.expireMillis() && clearTempCobweb(web));
+        if (tempCobwebs.size() > 512) {
+            tempCobwebs.subList(0, tempCobwebs.size() - 512).clear();
+        }
+
+        activeWebCarts.removeIf(ac -> {
+            if (ac.cart == null || !ac.cart.isValid()) {
+                return true;
+            }
+            ac.ticksLeft -= stepTicks;
+            Location cLoc = ac.cart.getLocation();
+            World w = cLoc.getWorld();
+            if (w != null) {
+                w.spawnParticle(Particle.FLAME, cLoc.clone().add(0, 0.6, 0), 3, 0.15, 0.15, 0.15, 0.01);
+            }
+            if (ac.ticksLeft <= 0) {
+                detonateWebCart(ac);
+                return true;
+            }
+            return false;
+        });
+    }
+
+    private boolean clearTempCobweb(TempCobweb web) {
+        if (web.world() == null) {
+            return true;
+        }
+        if (!web.world().isChunkLoaded(web.x() >> 4, web.z() >> 4)) {
+            return false;
+        }
+        Block b = web.world().getBlockAt(web.x(), web.y(), web.z());
+        if (b.getType() == Material.COBWEB) {
+            b.setType(Material.AIR, false);
+        }
+        return true;
+    }
+
+    private void detonateWebCart(ActiveWebCart ac) {
+        Location center = ac.cart.getLocation();
+        World world = center.getWorld();
+        ac.cart.remove();
+        if (world == null) {
+            return;
+        }
+        world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 1.4f, 0.95f);
+        world.spawnParticle(Particle.EXPLOSION_EMITTER, center, 1, 0, 0, 0, 0);
+        world.spawnParticle(Particle.EXPLOSION, center, 8, 1.2, 0.6, 1.2, 0.05);
+
+        Entity owner = Bukkit.getEntity(ac.ownerMobId);
+        DamageSource source = owner != null
+                ? DamageSource.builder(DamageType.EXPLOSION).withCausingEntity(owner).withDirectEntity(owner).build()
+                : DamageSource.builder(DamageType.EXPLOSION).build();
+
+        double radius = config.getWebCartRadius();
+        double radiusSq = radius * radius;
+        double maxDmg = config.getWebCartDamage();
+
+        for (Player player : world.getPlayers()) {
+            if (!player.isValid() || player.isDead() || player.isInvulnerable()) continue;
+            if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) continue;
+            if (!farmDetector.isLocationEligible(player.getLocation())) continue;
+            double distSq = player.getLocation().distanceSquared(center);
+            if (distSq > radiusSq) continue;
+
+            double factor = Math.max(0.35, 1.0 - (Math.sqrt(distSq) / radius));
+            player.damage(maxDmg * factor, source);
         }
     }
 

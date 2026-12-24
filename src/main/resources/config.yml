@@ -1,5 +1,5 @@
 # ============================================================
-#  SoraBloodMoon v1.1.0 — Cấu hình Trăng Máu cho SoraMC
+#  SoraBloodMoon v1.3.0 — Cấu hình Trăng Máu cho SoraMC
 #  Múi giờ chuẩn: UTC+7 (Asia/Ho_Chi_Minh)
 # ============================================================
 
@@ -18,8 +18,8 @@ general:
   disable-bed-sleep: true
   # Nếu Admin chạy /bm start vào ban ngày, tự chuyển thời gian thế giới sang đêm (13500 ticks)
   force-night-on-admin-start: true
-  # Có xóa các quái đặc biệt (Mutant/Breacher/Builder/TNT) khi trời sáng không
-  despawn-special-mobs-on-end: false
+  # Khi hết Trăng Máu, tự cho chết toàn bộ quái Trăng Máu còn lại & ngừng đuổi đánh player (gồm cả chunk load sau)
+  despawn-special-mobs-on-end: true
   # Hiệu ứng hạt đỏ nhẹ xung quanh người chơi (nhẹ, tương thích Java + Bedrock)
   ambient-particles: true
   # Ghi log chi tiết vào console khi quái bị bỏ qua hoặc wave không tìm được điểm spawn (chỉ bật khi debug)
@@ -36,6 +36,8 @@ schedule:
   min-nights-between: 2
   # Bắt buộc xảy ra Trăng Máu nếu đã qua N đêm yên bình (0 = tắt)
   guaranteed-every-n-nights: 5
+  # Giới hạn tối đa số lần Trăng Máu mỗi ngày theo thời gian thực UTC+7 (0 = không giới hạn)
+  max-bloodmoons-per-real-day: 2
   # Thời lượng tối đa (giây) cho lệnh /bm start thủ công (0 = kéo dài tới bình minh)
   default-manual-duration-seconds: 600
 
@@ -50,6 +52,8 @@ schedule:
 #  - SPAWNER của player LUÔN ĐƯỢC BẢO VỆ TUYỆT ĐỐI.
 # ============================================================
 mob-farm-detection:
+  # KHÔNG cho quái phá/đặt block hay đặt tơ nhện trong Claim GriefPrevention (false = bảo vệ Claim 100%)
+  allow-breaking-in-claims: false
   # Bán kính ngang (X/Z) và dọc (Y) quanh tâm máy farm được phát hiện
   zone-radius-xz: 14
   zone-radius-y: 22
@@ -121,23 +125,29 @@ mobs:
     min-distance: 14
     max-distance: 28
 
-  # Hệ số buff cơ bản cho quái thường trong Trăng Máu
+  # Hệ số buff cơ bản & kích thước cho quái thường trong Trăng Máu (máu trâu & to hơn)
   base-buffs:
-    health-multiplier: 1.8
+    health-multiplier: 2.8
     damage-multiplier: 1.6
     speed-multiplier: 1.22
-    follow-range: 40.0
-    knockback-resistance: 0.25
+    follow-range: 42.0
+    knockback-resistance: 0.30
+    min-scale: 1.08
+    max-scale: 1.22
 
   # Tỉ lệ biến hóa khi quái spawn trong Trăng Máu (tổng <= 1.0, phần dư là quái Thường được buff)
   special-chances:
-    breacher: 0.22      # Cầm Cúp / Xẻng phá block máy farm
-    builder: 0.16       # Cầm công cụ + block để bắc cầu / xếp cột leo lên
-    tnt-bomber: 0.10    # Cầm TNT cảm tử, nổ chết player xuyên Totem (KHÔNG phá block)
-    mace-elytra: 0.08   # Zombie biết bay Elytra + đập Mace PvP như player
-    mutant: 0.08        # Quái Đột Biến phóng to (Mutant Zombie/Skeleton/Creeper/Spider/Enderman)
-    titan: 0.05         # Quái Khổng Lồ cao to (scale 2.3–2.65)
-    blood-witch: 0.06   # Phù Thủy đi theo ném thuốc Hồi Máu / Sức Mạnh / Tàng Hình cho mob
+    breacher: 0.14        # Cầm Cúp / Xẻng phá block máy farm ngoài Claim
+    builder: 0.10         # Cầm công cụ + block để bắc cầu / xếp cột leo lên ngoài Claim
+    tnt-bomber: 0.08      # Cầm TNT cảm tử, nổ chết player xuyên Totem (KHÔNG phá block)
+    mace-elytra: 0.07     # Zombie biết bay Elytra + đập Mace PvP như player
+    spear-dasher: 0.08    # Kỵ Sĩ Giáo cầm Spear lướt đi lướt lại cực ảo
+    web-cart-bomber: 0.07 # Quái ném Tơ Nhện tạm thời + phóng Xe Mỏ TNT (không phá block/Claim)
+    lightning-drowned: 0.08 # Chết Đuối cầm Đinh Ba Sét ném gọi sét an toàn Claim (không rơi Trident)
+    netherpot-zombie: 0.07  # Zombie mặc kit Netherpot PvP (Full Netherite, Speed/Strength II, tự ném bình hồi máu)
+    mutant: 0.10          # Quái Đột Biến phóng to (Mutant Zombie/Skeleton/Creeper/Spider/Enderman)
+    titan: 0.06           # Quái Khổng Lồ cao to (scale 2.55–3.00)
+    blood-witch: 0.06     # Phù Thủy đi theo ném thuốc Hồi Máu / Sức Mạnh / Tàng Hình cho mob
 
   # Hệ thống Totem of Undying cho Zombie & Mob Trăng Máu (1 đến 5 cái, KHÔNG rơi khi chết)
   totem-mobs:
@@ -151,17 +161,66 @@ mobs:
   # Cấu hình Chiến Thần Zombie Mace + Elytra (bay phóng lên + lao xuống đập Mace PvP)
   # KHÔNG bao giờ rơi Mace/Elytra/Giáp khi chết — cùng lắm chỉ rơi Pháo hoa bay!
   mace-elytra:
-    health-multiplier: 2.6
-    damage-multiplier: 1.8
-    speed-multiplier: 1.28
-    launch-cooldown-seconds: 7
-    launch-velocity-y: 1.35
-    dive-speed: 1.45
-    max-smash-damage: 24.0
+    health-multiplier: 3.4
+    damage-multiplier: 1.3
+    speed-multiplier: 1.25
+    scale: 1.20
+    launch-cooldown-seconds: 10
+    launch-velocity-y: 1.30
+    dive-speed: 1.40
+    max-smash-damage: 16.0
+    # Giới hạn độ bền giáp tối đa bị trừ mỗi đòn từ riêng Zombie Mace+Elytra (-1 = mặc định, 0 = không tốn, 5 = tối đa 5)
+    max-armor-durability-damage-per-hit: 5
     firework-drop-chance: 0.35
     firework-drop-min: 1
     firework-drop-max: 3
     firework-flight-power: 1
+
+  # Cấu hình Kỵ Sĩ Giáo (Spear Dasher - cầm Spear lướt qua lướt lại liên tục)
+  spear-dasher:
+    health-multiplier: 3.6
+    damage-multiplier: 1.5
+    speed-multiplier: 1.32
+    scale: 1.20
+    dash-cooldown-seconds: 4
+    dash-speed: 1.45
+    strafe-speed: 1.05
+    dash-damage: 11.0
+
+  # Cấu hình Quái Bẫy Nhện + Xe Mỏ TNT (ném tơ nhện tạm thời + phóng xe mỏ TNT không phá block/Claim)
+  web-cart-bomber:
+    health-multiplier: 3.4
+    damage-multiplier: 1.4
+    speed-multiplier: 1.24
+    scale: 1.18
+    combo-cooldown-seconds: 8
+    web-duration-seconds: 6
+    cart-damage: 18.0
+    cart-radius: 4.5
+
+  # Cấu hình Chết Đuối Đinh Ba Sét (Overworld Drowned ném Trident gọi sét an toàn Claim, không rơi Trident)
+  lightning-drowned:
+    health-multiplier: 3.5
+    damage-multiplier: 1.5
+    speed-multiplier: 1.28
+    scale: 1.20
+    throw-cooldown-seconds: 5
+    strike-damage: 10.0
+    strike-radius: 3.2
+
+  # Cấu hình Zombie Netherpot PvP (Full Netherite + Kiếm Netherite + Speed/Strength II + tự pot hồi máu, không rơi giáp/kiếm)
+  netherpot-zombie:
+    health-multiplier: 4.0
+    damage-multiplier: 1.45
+    speed-multiplier: 1.30
+    scale: 1.18
+    max-pots: 6
+    pot-cooldown-seconds: 4
+    pot-heal-percent: 0.28
+    debuff-cooldown-seconds: 10
+    potion-drop-chance: 0.35
+    potion-drop-min: 1
+    potion-drop-max: 2
 
   # Trang bị vũ khí / công cụ / giáp SẮT TRỞ LÊN (90% quái cầm được trang bị)
   equipment:
@@ -202,19 +261,19 @@ mobs:
     bypass-totem: true
     instant-kill-player: true
 
-  # Cấu hình Quái Đột Biến (Mutant)
+  # Cấu hình Quái Đột Biến (Mutant - to hơn & máu trâu hơn)
   mutants:
-    health-multiplier: 4.8
+    health-multiplier: 7.0
     damage-multiplier: 2.5
     speed-multiplier: 1.24
-    knockback-resistance: 0.75
-    step-height: 1.0
+    knockback-resistance: 0.80
+    step-height: 1.2
     scales:
-      zombie: 1.65
-      skeleton: 1.55
-      creeper: 1.50
-      spider: 1.45
-      enderman: 1.40
+      zombie: 1.85
+      skeleton: 1.75
+      creeper: 1.70
+      spider: 1.65
+      enderman: 1.60
     ability-cooldown-seconds:
       zombie-slam: 8
       skeleton-volley: 6
@@ -222,18 +281,19 @@ mobs:
       spider-pounce: 6
       enderman-pull: 9
 
-  # Cấu hình Quái Khổng Lồ cao to (Titan: scale 2.3 - 2.65, máu cực trâu, chiêu diện rộng)
+  # Cấu hình Quái Khổng Lồ cao to (Titan: scale 2.55 - 3.00, máu siêu trâu, chiêu diện rộng)
   titans:
-    health-multiplier: 7.5
+    health-multiplier: 11.5
     damage-multiplier: 3.0
-    speed-multiplier: 1.15
-    knockback-resistance: 0.90
-    step-height: 1.5
+    speed-multiplier: 1.16
+    knockback-resistance: 0.92
+    step-height: 1.8
     scales:
-      zombie: 2.65
-      skeleton: 2.50
-      creeper: 2.40
-      spider: 2.30
+      zombie: 3.00
+      skeleton: 2.85
+      creeper: 2.75
+      spider: 2.65
+      enderman: 2.55
 
   # Cấu hình Phù Thủy Hỗ Trợ (đi theo quái ném thuốc Hồi Máu / Sức Mạnh / Tàng Hình)
   blood-witch:
@@ -261,18 +321,23 @@ rewards:
     builder: 3.0
     tnt-bomber: 3.5
     mace-elytra: 4.0
+    spear-dasher: 4.0
+    web-cart-bomber: 4.0
+    lightning-drowned: 4.5
+    netherpot-zombie: 4.5
     blood-witch: 3.5
     mutant: 5.0
-    titan: 6.0
+    titan: 7.0
 
-  # Thưởng tiền Vault trực tiếp cho từng quái giết được (500đ quái thường, 1,000đ Mutant/Khổng Lồ)
+  # Thưởng tiền Vault trực tiếp cho từng quái giết được (1,000đ quái thường, 5,000đ Mutant/Khổng Lồ/Quái Đặc Biệt)
   per-kill-money:
     enabled: true
-    normal: 500.0
-    mutant: 1000.0
-    titan: 1000.0
+    normal: 1000.0
+    special: 5000.0
+    mutant: 5000.0
+    titan: 5000.0
     # Giới hạn tiền tối đa mỗi người/ngày theo UTC+7 (đặt 0 nếu muốn không giới hạn)
-    daily-money-cap-utc7: 100000.0
+    daily-money-cap-utc7: 500000.0
 
   # Mốc thưởng cộng thêm (tùy chọn, mặc định tắt vì đã thưởng trực tiếp mỗi kill)
   kill-milestone:
