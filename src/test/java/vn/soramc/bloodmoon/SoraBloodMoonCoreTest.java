@@ -59,11 +59,11 @@ class SoraBloodMoonCoreTest {
         assertTrue(wildAuto.matchesClaimScope(null));
         assertFalse(wildAuto.matchesClaimScope("PlayerB"));
 
-        // Claim A's farm breaches inside Claim A, never inside Claim B!
+        // Claim A's farm breaches ONLY inside Claim A (never spills into Claim B or wilderness!)
         FarmZone claimAFarm = new FarmZone("auto-claimA", "world", 200, 120, 200, 14, 22, FarmZone.ZoneType.AUTO_FARM, now + 5000L, "PlayerA");
         assertTrue(claimAFarm.matchesClaimScope("PlayerA"));
         assertFalse(claimAFarm.matchesClaimScope("PlayerB"));
-        assertTrue(claimAFarm.matchesClaimScope(null));
+        assertFalse(claimAFarm.matchesClaimScope(null));
 
         wildAuto.refreshExpiry(now + 20000L);
         assertFalse(wildAuto.isExpired(now + 6000L));
@@ -132,7 +132,12 @@ class SoraBloodMoonCoreTest {
     @Test
     void mobTypesAndTimeUtil() {
         assertEquals(BloodMobType.TNT_BOMBER, BloodMobType.fromString("tnt_bomber"));
+        assertEquals(BloodMobType.MACE_ELYTRA, BloodMobType.fromString("mace_elytra"));
+        assertEquals(BloodMobType.BLOOD_WITCH, BloodMobType.fromString("blood_witch"));
+        assertEquals(BloodMobType.TITAN_ZOMBIE, BloodMobType.fromString("titan_zombie"));
         assertTrue(BloodMobType.MUTANT_ZOMBIE.isMutant());
+        assertTrue(BloodMobType.TITAN_ZOMBIE.isTitan());
+        assertTrue(BloodMobType.TITAN_ZOMBIE.isBossTier());
         assertFalse(BloodMobType.BREACHER.isMutant());
         assertEquals("05:09", TimeUtil.formatDurationSeconds(309));
         assertTrue(TimeUtil.todayDateKey().matches("\\d{4}-\\d{2}-\\d{2}"));

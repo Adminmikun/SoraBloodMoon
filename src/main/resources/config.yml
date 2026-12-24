@@ -1,5 +1,5 @@
 # ============================================================
-#  SoraBloodMoon v1.0.0 — Cấu hình Trăng Máu cho SoraMC
+#  SoraBloodMoon v1.1.0 — Cấu hình Trăng Máu cho SoraMC
 #  Múi giờ chuẩn: UTC+7 (Asia/Ho_Chi_Minh)
 # ============================================================
 
@@ -60,7 +60,9 @@ mob-farm-detection:
   death-score-threshold: 10
   # Số lượng quái bị kẹt không đánh tới player trong cụm 10 block (kèm bằng chứng farm)
   stuck-mob-threshold: 3
-  # Độ cao tối thiểu trên biển/sông/không trung để nhận diện nhanh Ocean/Sky Mega Farm
+  # Độ cao tối thiểu để nhận diện Farm Quái ngoài biển (trên mặt nước biển Y=62)
+  ocean-farm-min-y: 66
+  # Độ cao tối thiểu trên không trung để nhận diện Sky Mega Farm
   ocean-sky-farm-min-y: 95
   # Giữ nguyên block do quái Builder đặt lên (true = KHÔNG tự biến mất; false = dọn sau 60s)
   placed-blocks-persist: true
@@ -129,10 +131,37 @@ mobs:
 
   # Tỉ lệ biến hóa khi quái spawn trong Trăng Máu (tổng <= 1.0, phần dư là quái Thường được buff)
   special-chances:
-    breacher: 0.26      # Cầm Cúp / Xẻng phá block máy farm
-    builder: 0.20       # Cầm công cụ + block để bắc cầu / xếp cột leo lên
-    tnt-bomber: 0.10    # Cầm TNT cảm tử, nổ xuyên Totem of Undying
+    breacher: 0.22      # Cầm Cúp / Xẻng phá block máy farm
+    builder: 0.16       # Cầm công cụ + block để bắc cầu / xếp cột leo lên
+    tnt-bomber: 0.10    # Cầm TNT cảm tử, nổ chết player xuyên Totem (KHÔNG phá block)
+    mace-elytra: 0.08   # Zombie biết bay Elytra + đập Mace PvP như player
     mutant: 0.08        # Quái Đột Biến phóng to (Mutant Zombie/Skeleton/Creeper/Spider/Enderman)
+    titan: 0.05         # Quái Khổng Lồ cao to (scale 2.3–2.65)
+    blood-witch: 0.06   # Phù Thủy đi theo ném thuốc Hồi Máu / Sức Mạnh / Tàng Hình cho mob
+
+  # Hệ thống Totem of Undying cho Zombie & Mob Trăng Máu (1 đến 5 cái, KHÔNG rơi khi chết)
+  totem-mobs:
+    enabled: true
+    normal-chance: 0.25
+    mutant-chance: 0.65
+    titan-chance: 0.85
+    min-totems: 1
+    max-totems: 5
+
+  # Cấu hình Chiến Thần Zombie Mace + Elytra (bay phóng lên + lao xuống đập Mace PvP)
+  # KHÔNG bao giờ rơi Mace/Elytra/Giáp khi chết — cùng lắm chỉ rơi Pháo hoa bay!
+  mace-elytra:
+    health-multiplier: 2.6
+    damage-multiplier: 1.8
+    speed-multiplier: 1.28
+    launch-cooldown-seconds: 7
+    launch-velocity-y: 1.35
+    dive-speed: 1.45
+    max-smash-damage: 24.0
+    firework-drop-chance: 0.35
+    firework-drop-min: 1
+    firework-drop-max: 3
+    firework-flight-power: 1
 
   # Trang bị vũ khí / công cụ / giáp SẮT TRỞ LÊN (90% quái cầm được trang bị)
   equipment:
@@ -159,17 +188,19 @@ mobs:
       - COBBLESTONE
       - COBBLED_DEEPSLATE
 
-  # Cấu hình Quái Cảm Tử TNT (Nổ bỏ qua Totem of Undying!)
+  # Cấu hình Quái Cảm Tử TNT (Tắt phá block, nổ chết player bỏ qua Totem of Undying!)
   tnt-bomber:
     health-multiplier: 1.5
     speed-multiplier: 1.38
     trigger-distance: 3.8
     fuse-ticks: 35
+    break-blocks: false
     block-blast-radius: 3.5
     damage-radius: 5.5
     base-damage: 26.0
     true-damage: 16.0
     bypass-totem: true
+    instant-kill-player: true
 
   # Cấu hình Quái Đột Biến (Mutant)
   mutants:
@@ -191,13 +222,36 @@ mobs:
       spider-pounce: 6
       enderman-pull: 9
 
+  # Cấu hình Quái Khổng Lồ cao to (Titan: scale 2.3 - 2.65, máu cực trâu, chiêu diện rộng)
+  titans:
+    health-multiplier: 7.5
+    damage-multiplier: 3.0
+    speed-multiplier: 1.15
+    knockback-resistance: 0.90
+    step-height: 1.5
+    scales:
+      zombie: 2.65
+      skeleton: 2.50
+      creeper: 2.40
+      spider: 2.30
+
+  # Cấu hình Phù Thủy Hỗ Trợ (đi theo quái ném thuốc Hồi Máu / Sức Mạnh / Tàng Hình)
+  blood-witch:
+    health-multiplier: 2.2
+    escort-chance: 0.35
+    support-cooldown-seconds: 5
+    support-range: 16.0
+    heal-percent: 0.22
+    strength-seconds: 15
+    invisibility-seconds: 12
+
 # ============================================================
-#  PHẦN THƯỞNG EXP, RƠI ĐỒ TỈ LỆ THẤP & MỐC 10 KILL = $2,000
+#  PHẦN THƯỞNG EXP, RƠI ĐỒ TỈ LỆ THẤP & THƯỞNG TIỀN TRỰC TIẾP
 # ============================================================
 rewards:
-  # Chỉ tính tăng EXP, mốc thưởng tiền & rơi đồ hiếm khi chính người chơi giết (chống AFK farm)
+  # Chỉ tính tăng EXP, thưởng tiền & rơi đồ hiếm khi chính người chơi giết (chống AFK farm)
   require-player-kill: true
-  # Cho phép chó sói/pet giết tính vào mốc thưởng không (false = chống AFK wolf grinder)
+  # Cho phép chó sói/pet giết tính vào thưởng không (false = chống AFK wolf grinder)
   allow-wolf-kills: false
 
   # Hệ số tăng EXP của quái Trăng Máu
@@ -206,15 +260,26 @@ rewards:
     breacher: 3.0
     builder: 3.0
     tnt-bomber: 3.5
+    mace-elytra: 4.0
+    blood-witch: 3.5
     mutant: 5.0
+    titan: 6.0
 
-  # Mốc thưởng tiền Vault: giết 10 con được $2,000
-  kill-milestone:
+  # Thưởng tiền Vault trực tiếp cho từng quái giết được (500đ quái thường, 1,000đ Mutant/Khổng Lồ)
+  per-kill-money:
     enabled: true
+    normal: 500.0
+    mutant: 1000.0
+    titan: 1000.0
+    # Giới hạn tiền tối đa mỗi người/ngày theo UTC+7 (đặt 0 nếu muốn không giới hạn)
+    daily-money-cap-utc7: 100000.0
+
+  # Mốc thưởng cộng thêm (tùy chọn, mặc định tắt vì đã thưởng trực tiếp mỗi kill)
+  kill-milestone:
+    enabled: false
     kills-required: 10
     money-reward: 2000.0
-    # Giới hạn tiền tối đa mỗi người/ngày theo UTC+7 (40000 = 200 kill/ngày; đặt 0 nếu muốn không giới hạn)
-    daily-money-cap-utc7: 40000.0
+    daily-money-cap-utc7: 100000.0
 
   # Rơi trang bị quái đang mặc (giáp/công cụ/vũ khí Sắt/KC/Netherite) với tỉ lệ thấp
   equipment-drop:

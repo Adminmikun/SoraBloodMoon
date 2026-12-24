@@ -2,7 +2,14 @@ package vn.soramc.bloodmoon.listener;
 
 import net.milkbowl.vault.economy.Economy;
 import org.bukkit.Bukkit;
+import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.inventory.EntityEquipment;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Monster;
@@ -18,6 +25,7 @@ import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityResurrectEvent;
+import org.bukkit.event.entity.PotionSplashEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerBedEnterEvent;
@@ -123,12 +131,132 @@ public final class BloodMoonListener implements Listener {
     }
 
     /**
-     * Cancels Totem of Undying resurrection strictly during synchronous TNT Bomber blast execution.
-     * Also records natural Totem pops when bypass-totem is disabled so true-damage won't double-kill.
+     * Protects Mace-Elytra mobs from fall damage and executes the 1-5 Mob Totem of Undying system.
      */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onEntityDamage(EntityDamageEvent event) {
+        Entity entity = event.getEntity();
+        if (!(entity instanceof LivingEntity living) || entity instanceof Player) {
+            return;
+        }
+        if (!mobFactory.isBloodMoonMob(living)) {
+            return;
+        }
+
+        BloodMobType mobType = mobFactory.getMobType(living);
+        if (mobType == BloodMobType.MACE_ELYTRA && event.getCause() == EntityDamageEvent.DamageCause.FALL) {
+            event.setCancelled(true);
+            return;
+        }
+
+        if (event.getCause() == EntityDamageEvent.DamageCause.VOID
+                || event.getCause() == EntityDamageEvent.DamageCause.KILL) {
+            return;
+        }
+
+        int totems = mobFactory.getRemainingTotems(living);
+        if (totems > 0 && living.getHealth() - event.getFinalDamage() <= 0.0) {
+            event.setCancelled(true);
+            int remaining = mobFactory.decrementTotems(living);
+
+            AttributeInstance maxHpAttr = living.getAttribute(Attribute.MAX_HEALTH);
+            double maxHp = maxHpAttr != null ? maxHpAttr.getValue() : 20.0;
+            living.setHealth(Math.min(maxHp, Math.max(6.0, maxHp * 0.25)));
+            living.setFireTicks(0);
+            living.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 120, 1, true, true));
+            living.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 120, 1, true, true));
+            living.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, 300, 0, true, true));
+
+            living.getWorld().playSound(living.getLocation(), Sound.ITEM_TOTEM_USE, 1.0f, 1.0f);
+            living.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, living.getLocation().add(0, 1.0, 0), 32, 0.5, 0.7, 0.5, 0.25);
+
+            if (remaining <= 0) {
+                EntityEquipment eq = living.getEquipment();
+                if (eq != null) {
+                    ItemStack off = eq.getItemInOffHand();
+                    if (mobFactory.getGearService().isPluginGeneratedGear(off)
+                            && off.getType() == org.bukkit.Material.TOTEM_OF_UNDYING) {
+                        eq.setItemInOffHand(null);
+                    }
+                }
+            }
+
+            String mobLabel = mobType != null ? mobType.getPlainName() : "Quái Trăng Máu";
+            double notifySq = 18.0 * 18.0;
+            for (Player p : living.getWorld().getPlayers()) {
+                if (p.getLocation().distanceSquared(living.getLocation()) <= notifySq) {
+                    plugin.getMessageManager().sendActionBar(p, "combat.mob-totem-pop", Map.of(
+                            "mob", mobLabel,
+                            "left", String.valueOf(remaining)
+                    ));
+                }
+            }
+        }
+    }
+
+    /**
+     * Intercepts Blood Witch support splash potions so they ONLY heal/buff Blood Moon mobs
+     * (including healing Undead Zombies/Skeletons cleanly instead of damaging them with Instant Health!).
+     */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onPotionSplash(PotionSplashEvent event) {
+        String kind = mobFactory.getSupportPotionKind(event.getPotion());
+        if (kind == null) {
+            return;
+        }
+        event.setCancelled(true);
+
+        var center = event.getPotion().getLocation();
+        var world = center.getWorld();
+        if (world == null) {
+            return;
+        }
+
+        double splashRadSq = 4.5 * 4.5;
+        for (Entity nearby : world.getNearbyEntities(center, 4.5, 4.5, 4.5)) {
+            if (!(nearby instanceof Monster ally) || !ally.isValid() || ally.isDead()) {
+                continue;
+            }
+            if (!mobFactory.isBloodMoonMob(ally)) {
+                continue;
+            }
+            if (ally.getLocation().distanceSquared(center) > splashRadSq) {
+                continue;
+            }
+            switch (kind) {
+                case "HEAL" -> {
+                    AttributeInstance maxAttr = ally.getAttribute(Attribute.MAX_HEALTH);
+                    double maxHp = maxAttr != null ? maxAttr.getValue() : 20.0;
+                    double healAmt = Math.max(4.0, maxHp * config.getWitchHealPercent());
+                    ally.setHealth(Math.min(maxHp, ally.getHealth() + healAmt));
+                    world.spawnParticle(Particle.HEART, ally.getLocation().add(0, 1.4, 0), 6, 0.4, 0.4, 0.4, 0.05);
+                }
+                case "STRENGTH" -> {
+                    ally.addPotionEffect(new PotionEffect(
+                            PotionEffectType.STRENGTH,
+                            config.getWitchStrengthSeconds() * 20,
+                            1, true, true));
+                    world.spawnParticle(Particle.ANGRY_VILLAGER, ally.getLocation().add(0, 1.4, 0), 5, 0.35, 0.35, 0.35, 0.05);
+                }
+                case "INVISIBILITY" -> {
+                    ally.addPotionEffect(new PotionEffect(
+                            PotionEffectType.INVISIBILITY,
+                            config.getWitchInvisibilitySeconds() * 20,
+                            0, true, false));
+                    world.spawnParticle(Particle.CLOUD, ally.getLocation().add(0, 1.0, 0), 8, 0.4, 0.5, 0.4, 0.03);
+                }
+                default -> {}
+            }
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onEntityResurrect(EntityResurrectEvent event) {
         if (!(event.getEntity() instanceof Player player)) {
+            // Prevent vanilla off-hand Totem from double-popping Blood Moon mobs (handled by PDC 1-5 counter)
+            if (mobFactory.isBloodMoonMob(event.getEntity())) {
+                event.setCancelled(true);
+            }
             return;
         }
         if (totemBypass.shouldBypassTotem(player.getUniqueId())) {

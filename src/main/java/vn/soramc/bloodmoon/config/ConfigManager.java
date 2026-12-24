@@ -225,6 +225,10 @@ public final class ConfigManager {
         return Math.max(2, cfg().getInt("mob-farm-detection.stuck-mob-threshold", 3));
     }
 
+    public int getOceanFarmMinY() {
+        return cfg().getInt("mob-farm-detection.ocean-farm-min-y", 66);
+    }
+
     public int getOceanSkyFarmMinY() {
         return cfg().getInt("mob-farm-detection.ocean-sky-farm-min-y", 95);
     }
@@ -302,8 +306,90 @@ public final class ConfigManager {
         return clamp01(cfg().getDouble("mobs.special-chances.tnt-bomber", 0.10));
     }
 
+    public double getMaceElytraChance() {
+        return clamp01(cfg().getDouble("mobs.special-chances.mace-elytra", 0.08));
+    }
+
     public double getMutantChance() {
         return clamp01(cfg().getDouble("mobs.special-chances.mutant", 0.08));
+    }
+
+    public double getTitanChance() {
+        return clamp01(cfg().getDouble("mobs.special-chances.titan", 0.05));
+    }
+
+    public double getBloodWitchChance() {
+        return clamp01(cfg().getDouble("mobs.special-chances.blood-witch", 0.06));
+    }
+
+    // Mob Totems (1-5)
+    public boolean isMobTotemsEnabled() {
+        return cfg().getBoolean("mobs.totem-mobs.enabled", true);
+    }
+
+    public double getMobTotemNormalChance() {
+        return clamp01(cfg().getDouble("mobs.totem-mobs.normal-chance", 0.25));
+    }
+
+    public double getMobTotemMutantChance() {
+        return clamp01(cfg().getDouble("mobs.totem-mobs.mutant-chance", 0.65));
+    }
+
+    public double getMobTotemTitanChance() {
+        return clamp01(cfg().getDouble("mobs.totem-mobs.titan-chance", 0.85));
+    }
+
+    public int getMobTotemMin() {
+        return Math.max(1, Math.min(5, cfg().getInt("mobs.totem-mobs.min-totems", 1)));
+    }
+
+    public int getMobTotemMax() {
+        return Math.max(getMobTotemMin(), Math.min(5, cfg().getInt("mobs.totem-mobs.max-totems", 5)));
+    }
+
+    // Mace Elytra Zombie
+    public double getMaceHealthMultiplier() {
+        return Math.max(1.0, cfg().getDouble("mobs.mace-elytra.health-multiplier", 2.6));
+    }
+
+    public double getMaceDamageMultiplier() {
+        return Math.max(1.0, cfg().getDouble("mobs.mace-elytra.damage-multiplier", 1.8));
+    }
+
+    public double getMaceSpeedMultiplier() {
+        return Math.max(1.0, cfg().getDouble("mobs.mace-elytra.speed-multiplier", 1.28));
+    }
+
+    public int getMaceLaunchCooldownSeconds() {
+        return Math.max(3, cfg().getInt("mobs.mace-elytra.launch-cooldown-seconds", 7));
+    }
+
+    public double getMaceLaunchVelocityY() {
+        return Math.max(0.8, Math.min(2.2, cfg().getDouble("mobs.mace-elytra.launch-velocity-y", 1.35)));
+    }
+
+    public double getMaceDiveSpeed() {
+        return Math.max(0.8, Math.min(2.4, cfg().getDouble("mobs.mace-elytra.dive-speed", 1.45)));
+    }
+
+    public double getMaceMaxSmashDamage() {
+        return Math.max(6.0, Math.min(60.0, cfg().getDouble("mobs.mace-elytra.max-smash-damage", 24.0)));
+    }
+
+    public double getMaceFireworkDropChance() {
+        return clamp01(cfg().getDouble("mobs.mace-elytra.firework-drop-chance", 0.35));
+    }
+
+    public int getMaceFireworkDropMin() {
+        return Math.max(1, cfg().getInt("mobs.mace-elytra.firework-drop-min", 1));
+    }
+
+    public int getMaceFireworkDropMax() {
+        return Math.max(getMaceFireworkDropMin(), Math.min(64, cfg().getInt("mobs.mace-elytra.firework-drop-max", 3)));
+    }
+
+    public int getMaceFireworkFlightPower() {
+        return Math.max(1, Math.min(3, cfg().getInt("mobs.mace-elytra.firework-flight-power", 1)));
     }
 
     // Equipment
@@ -385,8 +471,16 @@ public final class ConfigManager {
         return Math.max(0.0, cfg().getDouble("mobs.tnt-bomber.true-damage", 16.0));
     }
 
+    public boolean isTntBreakBlocks() {
+        return cfg().getBoolean("mobs.tnt-bomber.break-blocks", false);
+    }
+
     public boolean isTntBypassTotem() {
         return cfg().getBoolean("mobs.tnt-bomber.bypass-totem", true);
+    }
+
+    public boolean isTntInstantKillPlayer() {
+        return cfg().getBoolean("mobs.tnt-bomber.instant-kill-player", true);
     }
 
     // Mutants
@@ -425,6 +519,66 @@ public final class ConfigManager {
         return Math.max(2, cfg().getInt("mobs.mutants.ability-cooldown-seconds." + key, def));
     }
 
+    // Titans (Giants)
+    public double getTitanHealthMultiplier() {
+        return Math.max(2.0, cfg().getDouble("mobs.titans.health-multiplier", 7.5));
+    }
+
+    public double getTitanDamageMultiplier() {
+        return Math.max(1.5, cfg().getDouble("mobs.titans.damage-multiplier", 3.0));
+    }
+
+    public double getTitanSpeedMultiplier() {
+        return Math.max(0.9, cfg().getDouble("mobs.titans.speed-multiplier", 1.15));
+    }
+
+    public double getTitanKnockbackResistance() {
+        return clamp01(cfg().getDouble("mobs.titans.knockback-resistance", 0.90));
+    }
+
+    public double getTitanStepHeight() {
+        return Math.max(1.0, cfg().getDouble("mobs.titans.step-height", 1.5));
+    }
+
+    public double getTitanScale(BloodMobType type) {
+        return switch (type) {
+            case TITAN_ZOMBIE -> cfg().getDouble("mobs.titans.scales.zombie", 2.65);
+            case TITAN_SKELETON -> cfg().getDouble("mobs.titans.scales.skeleton", 2.50);
+            case TITAN_CREEPER -> cfg().getDouble("mobs.titans.scales.creeper", 2.40);
+            case TITAN_SPIDER -> cfg().getDouble("mobs.titans.scales.spider", 2.30);
+            default -> 2.4;
+        };
+    }
+
+    // Blood Witch Support
+    public double getWitchHealthMultiplier() {
+        return Math.max(1.0, cfg().getDouble("mobs.blood-witch.health-multiplier", 2.2));
+    }
+
+    public double getWitchEscortChance() {
+        return clamp01(cfg().getDouble("mobs.blood-witch.escort-chance", 0.35));
+    }
+
+    public int getWitchSupportCooldownSeconds() {
+        return Math.max(2, cfg().getInt("mobs.blood-witch.support-cooldown-seconds", 5));
+    }
+
+    public double getWitchSupportRange() {
+        return Math.max(6.0, cfg().getDouble("mobs.blood-witch.support-range", 16.0));
+    }
+
+    public double getWitchHealPercent() {
+        return clamp01(cfg().getDouble("mobs.blood-witch.heal-percent", 0.22));
+    }
+
+    public int getWitchStrengthSeconds() {
+        return Math.max(3, cfg().getInt("mobs.blood-witch.strength-seconds", 15));
+    }
+
+    public int getWitchInvisibilitySeconds() {
+        return Math.max(3, cfg().getInt("mobs.blood-witch.invisibility-seconds", 12));
+    }
+
     // Rewards
     public boolean isRequirePlayerKill() {
         return cfg().getBoolean("rewards.require-player-kill", true);
@@ -443,13 +597,42 @@ public final class ConfigManager {
             case BREACHER -> cfg().getDouble("rewards.exp-multipliers.breacher", 3.0);
             case BUILDER -> cfg().getDouble("rewards.exp-multipliers.builder", 3.0);
             case TNT_BOMBER -> cfg().getDouble("rewards.exp-multipliers.tnt-bomber", 3.5);
+            case MACE_ELYTRA -> cfg().getDouble("rewards.exp-multipliers.mace-elytra", 4.0);
+            case BLOOD_WITCH -> cfg().getDouble("rewards.exp-multipliers.blood-witch", 3.5);
             case MUTANT_ZOMBIE, MUTANT_SKELETON, MUTANT_CREEPER, MUTANT_SPIDER, MUTANT_ENDERMAN ->
                     cfg().getDouble("rewards.exp-multipliers.mutant", 5.0);
+            case TITAN_ZOMBIE, TITAN_SKELETON, TITAN_CREEPER, TITAN_SPIDER ->
+                    cfg().getDouble("rewards.exp-multipliers.titan", 6.0);
         };
     }
 
+    public boolean isPerKillMoneyEnabled() {
+        return cfg().getBoolean("rewards.per-kill-money.enabled", true);
+    }
+
+    public double getPerKillMoney(BloodMobType type) {
+        if (type == null) {
+            return Math.max(0.0, cfg().getDouble("rewards.per-kill-money.normal", 500.0));
+        }
+        if (type.isTitan()) {
+            return Math.max(0.0, cfg().getDouble("rewards.per-kill-money.titan", 1000.0));
+        }
+        if (type.isMutant()) {
+            return Math.max(0.0, cfg().getDouble("rewards.per-kill-money.mutant", 1000.0));
+        }
+        return Math.max(0.0, cfg().getDouble("rewards.per-kill-money.normal", 500.0));
+    }
+
+    public double getNormalKillMoney() {
+        return Math.max(0.0, cfg().getDouble("rewards.per-kill-money.normal", 500.0));
+    }
+
+    public double getMutantKillMoney() {
+        return Math.max(0.0, cfg().getDouble("rewards.per-kill-money.mutant", 1000.0));
+    }
+
     public boolean isKillMilestoneEnabled() {
-        return cfg().getBoolean("rewards.kill-milestone.enabled", true);
+        return cfg().getBoolean("rewards.kill-milestone.enabled", false);
     }
 
     public int getKillsRequiredForReward() {
@@ -461,7 +644,10 @@ public final class ConfigManager {
     }
 
     public double getDailyMoneyCapUtc7() {
-        return Math.max(0.0, cfg().getDouble("rewards.kill-milestone.daily-money-cap-utc7", 40000.0));
+        if (cfg().contains("rewards.per-kill-money.daily-money-cap-utc7")) {
+            return Math.max(0.0, cfg().getDouble("rewards.per-kill-money.daily-money-cap-utc7", 100000.0));
+        }
+        return Math.max(0.0, cfg().getDouble("rewards.kill-milestone.daily-money-cap-utc7", 100000.0));
     }
 
     public boolean isEquipmentDropEnabled() {

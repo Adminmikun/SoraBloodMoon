@@ -5,14 +5,14 @@
 Lệnh gốc: `/sorabloodmoon` (rút gọn: `/bloodmoon`, `/bm`, `/trangmau`)
 
 ### Lệnh Người chơi (`sorabloodmoon.use`)
-- `/bm` hoặc `/bm gui` — Mở GUI 27 slot thống nhất Java/Bedrock (trạng thái, tiến độ `X/10 → $2,000`, thông tin quái, Top 5 thợ săn).
+- `/bm` hoặc `/bm gui` — Mở GUI 27 slot thống nhất Java/Bedrock (trạng thái, thưởng `500đ` mỗi quái / `1,000đ` Mutant & Khổng Lồ, thông tin quái, Top 5 thợ săn).
 - `/bm info` — Xem nhanh trạng thái Trăng Máu & tiến độ săn quái trong khung chat.
 
 ### Lệnh Quản trị (`sorabloodmoon.admin`)
 - `/bm start [world] [giây]` — Kích hoạt Trăng Máu ngay lập tức (nhập `0` ở tham số giây để kéo dài đến bình minh).
 - `/bm stop [world]` — Kết thúc Trăng Máu đang diễn ra.
 - `/bm spawn <loại_quái>` — Triệu hồi quái đặc biệt tại vị trí đang đứng để test:
-  - `ENHANCED`, `BREACHER`, `BUILDER`, `TNT_BOMBER`, `MUTANT_ZOMBIE`, `MUTANT_SKELETON`, `MUTANT_CREEPER`, `MUTANT_SPIDER`, `MUTANT_ENDERMAN`.
+  - `ENHANCED`, `BREACHER`, `BUILDER`, `TNT_BOMBER`, `MACE_ELYTRA`, `BLOOD_WITCH`, `MUTANT_ZOMBIE`, `MUTANT_SKELETON`, `MUTANT_CREEPER`, `MUTANT_SPIDER`, `MUTANT_ENDERMAN`, `TITAN_ZOMBIE`, `TITAN_SKELETON`, `TITAN_CREEPER`, `TITAN_SPIDER`.
 - `/bm farm scan` — Kiểm tra tại vị trí đang đứng: trạng thái Claim GriefPrevention, điểm chết, số quái bị kẹt, nhận diện Ocean/Sky Mega Farm và kết luận quái có được phá/đặt block hay không.
 - `/bm farm list` — Liệt kê toàn bộ vùng Farm tự động, vùng Farm thủ công và vùng Bảo vệ tuyệt đối.
 - `/bm farm add [bán_kính_ngang] [bán_kính_dọc]` — Đánh dấu thủ công một vùng Máy Farm vĩnh viễn.
@@ -46,7 +46,7 @@ lp group admin permission set sorabloodmoon.admin true
 3. **Trong vùng Máy Farm (kể cả khi farm có Claim GriefPrevention):**
    - `BREACHER` đào xuyên tường/sàn/kính/trapdoor/slab bằng Cúp/Xẻng.
    - `BUILDER` bắc cầu & xếp cột leo lên bằng block **tồn tại vĩnh viễn** (`placed-blocks-persist: true`).
-   - `TNT_BOMBER` nổ phá cấu trúc farm & gây sát thương xuyên **Totem of Undying**.
+   - `TNT_BOMBER` mặc định **không phá block** (`break-blocks: false`), chuyên nổ chết người chơi **bỏ qua Totem of Undying**.
    - **Khối `SPAWNER` (và `TRIAL_SPAWNER`, `BEDROCK`, cổng End/Nether...) bị khóa cứng trong mã nguồn — không bao giờ bị phá.**
 4. **Khu vực luôn miễn nhiễm:** Các thế giới trong `excluded-worlds` (mặc định `world_spawn`, `world_nether`, `world_the_end`), bán kính `spawn-safe-radius` quanh World Spawn và các vùng `/bm farm protect`.
 

@@ -7,12 +7,15 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.block.Block;
 import org.bukkit.damage.DamageSource;
 import org.bukkit.damage.DamageType;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
@@ -54,6 +57,13 @@ public final class ApocalypseAIController {
         int stuckTicks;
     }
 
+    private static final class MaceState {
+        boolean diving;
+        double peakY;
+        long nextLaunchMillis;
+        int airTicks;
+    }
+
     private final SoraBloodMoonPlugin plugin;
     private final ConfigManager config;
     private final BloodMobFactory factory;
@@ -64,6 +74,7 @@ public final class ApocalypseAIController {
     private final Map<UUID, MovementSample> movementSamples = new HashMap<>();
     private final Map<UUID, Long> placeCooldownUntil = new HashMap<>();
     private final Map<UUID, Integer> tntFuseRemaining = new HashMap<>();
+    private final Map<UUID, MaceState> maceStates = new HashMap<>();
 
     private BukkitTask aiTask;
     private long tickCounter = 0L;
@@ -95,6 +106,7 @@ public final class ApocalypseAIController {
         movementSamples.clear();
         placeCooldownUntil.clear();
         tntFuseRemaining.clear();
+        maceStates.clear();
     }
 
     private void tick(int stepTicks) {
@@ -137,6 +149,10 @@ public final class ApocalypseAIController {
                 Player target = resolveTargetPlayer(mob, survivalPlayers, targetRangeSq);
                 if (target == null) {
                     resetMining(mobId);
+                    if (mobType == BloodMobType.MACE_ELYTRA) {
+                        maceStates.remove(mobId);
+                        mob.setGliding(false);
+                    }
                     continue;
                 }
 
@@ -146,6 +162,10 @@ public final class ApocalypseAIController {
 
                 if (mobType == BloodMobType.TNT_BOMBER) {
                     tickTntBomber(mob, target, stepTicks);
+                    continue;
+                }
+                if (mobType == BloodMobType.MACE_ELYTRA) {
+                    tickMaceElytra(mob, target, stepTicks);
                     continue;
                 }
 
@@ -172,6 +192,7 @@ public final class ApocalypseAIController {
         movementSamples.keySet().retainAll(seenAlive);
         placeCooldownUntil.keySet().retainAll(seenAlive);
         tntFuseRemaining.keySet().retainAll(seenAlive);
+        maceStates.keySet().retainAll(seenAlive);
     }
 
     private Player resolveTargetPlayer(Monster mob, List<Player> players, double maxRangeSq) {
@@ -376,7 +397,8 @@ public final class ApocalypseAIController {
             AttributeInstance maxHpAttr = mob.getAttribute(Attribute.MAX_HEALTH);
             double maxHp = maxHpAttr != null ? maxHpAttr.getValue() : 20.0;
             boolean lowHpClose = dist <= 5.5 && hasLos && mob.getHealth() <= maxHp * 0.30;
-            boolean breachingFarmWall = dist <= 4.8 && !hasLos && farmDetector.isInActiveFarmZone(mLoc);
+            boolean breachingFarmWall = config.isTntBreakBlocks()
+                    && dist <= 4.8 && !hasLos && farmDetector.isInActiveFarmZone(mLoc);
 
             if (withinTrigger || lowHpClose || breachingFarmWall) {
                 int startFuse = config.getTntFuseTicks();
@@ -438,7 +460,7 @@ public final class ApocalypseAIController {
         int cy = center.getBlockY();
         int cz = center.getBlockZ();
 
-        if (farmDetector.isInActiveFarmZone(center)) {
+        if (config.isTntBreakBlocks() && farmDetector.isInActiveFarmZone(center)) {
             for (int dx = -rInt; dx <= rInt; dx++) {
                 int bx = cx + dx;
                 for (int dz = -rInt; dz <= rInt; dz++) {
@@ -473,6 +495,7 @@ public final class ApocalypseAIController {
         double maxBase = config.getTntBaseDamage();
         double maxTrue = config.getTntTrueDamage();
         boolean bypassTotem = config.isTntBypassTotem();
+        boolean instantKill = config.isTntInstantKillPlayer();
 
         for (Player player : world.getPlayers()) {
             if (!player.isValid() || player.isDead() || player.isInvulnerable()) continue;
@@ -487,19 +510,19 @@ public final class ApocalypseAIController {
             double baseDmg = maxBase * factor;
             double trueDmg = maxTrue * factor;
 
+            double effectiveTrue = instantKill ? Math.max(maxTrue, 10_000.0) : trueDmg;
             if (bypassTotem) {
                 totemBypass.executeWithTotemBypass(player, () ->
-                        applyExplosionToPlayer(player, bomber, center, explosionSource, baseDmg, trueDmg, factor, false, true));
+                        applyExplosionToPlayer(player, bomber, center, explosionSource, baseDmg, effectiveTrue, factor, false, true));
             } else {
-                double effectiveBefore = player.getHealth() + player.getAbsorptionAmount();
+                EntityDamageEvent prevCause = player.getLastDamageCause();
                 boolean poppedOnBase = totemBypass.executeTrackingTotemPop(player, () -> {
                     player.setNoDamageTicks(0);
                     player.damage(baseDmg, explosionSource);
                 });
-                double effectiveAfterBase = player.getHealth() + player.getAbsorptionAmount();
                 // Respect plugins that cancelled explosion damage, and never double-kill after a Totem pop!
-                if (!poppedOnBase && !player.isDead() && player.isValid() && effectiveAfterBase < effectiveBefore - 0.001) {
-                    applyTrueDamageAndKnockback(player, center, explosionSource, trueDmg, factor, false);
+                if (!poppedOnBase && !player.isDead() && player.isValid() && isDamageAccepted(player, prevCause)) {
+                    applyTrueDamageAndKnockback(player, center, explosionSource, effectiveTrue, factor, false);
                 }
             }
         }
@@ -507,10 +530,15 @@ public final class ApocalypseAIController {
         bomber.remove();
     }
 
+    private boolean isDamageAccepted(Player player, EntityDamageEvent prevCause) {
+        EntityDamageEvent afterCause = player.getLastDamageCause();
+        return afterCause != null && afterCause != prevCause && !afterCause.isCancelled();
+    }
+
     private void applyExplosionToPlayer(Player player, Monster bomber, Location center,
                                         DamageSource explosionSource, double baseDmg, double trueDmg,
                                         double factor, boolean skipBase, boolean bypassTotem) {
-        double effectiveBefore = player.getHealth() + player.getAbsorptionAmount();
+        EntityDamageEvent prevCause = player.getLastDamageCause();
         if (!skipBase) {
             player.setNoDamageTicks(0);
             player.damage(baseDmg, explosionSource);
@@ -518,9 +546,8 @@ public final class ApocalypseAIController {
         if (player.isDead() || !player.isValid()) {
             return;
         }
-        double effectiveAfterBase = player.getHealth() + player.getAbsorptionAmount();
-        // If another plugin (spawn/godmode/PvP) completely cancelled explosion damage, respect it!
-        if (effectiveAfterBase >= effectiveBefore - 0.001) {
+        // If another plugin (spawn/godmode/PvP) cancelled explosion damage, respect it!
+        if (!skipBase && !isDamageAccepted(player, prevCause)) {
             return;
         }
         applyTrueDamageAndKnockback(player, center, explosionSource, trueDmg, factor, bypassTotem);
@@ -540,7 +567,7 @@ public final class ApocalypseAIController {
             if (remaining > 0.0) {
                 if (remaining >= player.getHealth()) {
                     // Trigger lethal explosion damage first so protection plugins can cancel cleanly before any health clamping
-                    double beforeLethal = player.getHealth() + player.getAbsorptionAmount();
+                    EntityDamageEvent prevLethal = player.getLastDamageCause();
                     boolean poppedOnLethal;
                     if (bypassTotem) {
                         player.setNoDamageTicks(0);
@@ -553,8 +580,7 @@ public final class ApocalypseAIController {
                         });
                     }
                     // Only force finish if Totem did NOT save the player and damage was not cancelled by a protection plugin
-                    if (!poppedOnLethal && !player.isDead() && player.isValid()
-                            && (player.getHealth() + player.getAbsorptionAmount()) < beforeLethal - 0.001) {
+                    if (!poppedOnLethal && !player.isDead() && player.isValid() && isDamageAccepted(player, prevLethal)) {
                         player.setHealth(Math.min(player.getHealth(), 0.5));
                         player.setNoDamageTicks(0);
                         player.damage(10_000.0, explosionSource);
@@ -572,6 +598,114 @@ public final class ApocalypseAIController {
             }
             knock.normalize().multiply(0.95 * factor).setY(0.55 * factor + 0.15);
             player.setVelocity(player.getVelocity().add(knock));
+        }
+    }
+
+    /**
+     * Player-style Mace + Elytra PvP AI:
+     * Launches skyward with Wind Charge / Firework burst, glides into a high-speed dive toward the target,
+     * delivers a fall-height-scaled Mace Smash with shockwave knockback, and Wind-Bursts back into the air.
+     */
+    private void tickMaceElytra(Monster mob, Player target, int stepTicks) {
+        UUID id = mob.getUniqueId();
+        MaceState st = maceStates.computeIfAbsent(id, k -> new MaceState());
+        Location mLoc = mob.getLocation();
+        Location tLoc = target.getLocation();
+        World world = mLoc.getWorld();
+        if (world == null || !world.equals(tLoc.getWorld())) {
+            return;
+        }
+
+        double dist = mLoc.distance(tLoc);
+        long now = System.currentTimeMillis();
+
+        if (!st.diving) {
+            if (now >= st.nextLaunchMillis && dist <= 26.0 && dist >= 2.5
+                    && farmDetector.isLocationEligible(tLoc) && mob.hasLineOfSight(target)) {
+                // Check overhead headroom before skyward Wind Charge / Elytra launch
+                if (mLoc.clone().add(0, 2, 0).getBlock().isPassable()
+                        && mLoc.clone().add(0, 3, 0).getBlock().isPassable()) {
+                    st.diving = true;
+                    st.peakY = mLoc.getY();
+                    st.airTicks = 0;
+                    st.nextLaunchMillis = now + config.getMaceLaunchCooldownSeconds() * 1000L;
+
+                    Vector horiz = tLoc.toVector().subtract(mLoc.toVector()).setY(0);
+                    if (horiz.lengthSquared() > 0.01) {
+                        horiz.normalize().multiply(0.55);
+                    } else {
+                        horiz = new Vector(0, 0, 0);
+                    }
+                    mob.setVelocity(horiz.setY(config.getMaceLaunchVelocityY()));
+                    mob.setGliding(true);
+                    world.playSound(mLoc, Sound.ENTITY_FIREWORK_ROCKET_LAUNCH, 1.1f, 1.05f);
+                    world.playSound(mLoc, Sound.ENTITY_WIND_CHARGE_WIND_BURST, 1.0f, 1.15f);
+                    world.spawnParticle(Particle.GUST_EMITTER_SMALL, mLoc.clone().add(0, 0.5, 0), 2, 0.2, 0.2, 0.2, 0);
+                    world.spawnParticle(Particle.FIREWORK, mLoc.clone().add(0, 0.8, 0), 14, 0.35, 0.35, 0.35, 0.08);
+                }
+            }
+            return;
+        }
+
+        st.airTicks += stepTicks;
+        if (mLoc.getY() > st.peakY) {
+            st.peakY = mLoc.getY();
+        }
+
+        // After ascending briefly (~0.45s), swoop aggressively onto target while gliding
+        if (st.airTicks >= 10) {
+            mob.setGliding(true);
+            Vector toTarget = tLoc.clone().add(0, 0.6, 0).toVector().subtract(mLoc.toVector());
+            if (toTarget.lengthSquared() > 0.04) {
+                Vector diveVel = toTarget.normalize().multiply(config.getMaceDiveSpeed());
+                if (mLoc.getY() > tLoc.getY() + 1.5) {
+                    diveVel.setY(Math.min(diveVel.getY(), -0.95));
+                }
+                mob.setVelocity(diveVel);
+                world.spawnParticle(Particle.FIREWORK, mLoc.clone().add(0, 0.8, 0), 4, 0.2, 0.2, 0.2, 0.02);
+            }
+        }
+
+        boolean closeEnough = dist <= 3.6 && st.airTicks >= 10;
+        boolean timedOut = st.airTicks >= 80
+                || mob.isInWater() || mob.isInLava()
+                || (st.airTicks >= 20 && mob.isOnGround());
+
+        if (closeEnough) {
+            double fallHeight = Math.max(2.0, st.peakY - mLoc.getY());
+            double smashDamage = Math.min(config.getMaceMaxSmashDamage(), 6.0 + fallHeight * 1.45);
+            st.diving = false;
+            st.airTicks = 0;
+            mob.setGliding(false);
+            mob.swingMainHand();
+
+            world.playSound(mLoc, Sound.ITEM_MACE_SMASH_GROUND_HEAVY, 1.35f, 0.95f);
+            world.spawnParticle(Particle.GUST_EMITTER_SMALL, tLoc.clone().add(0, 0.4, 0), 4, 0.8, 0.2, 0.8, 0);
+            world.spawnParticle(Particle.CRIT, tLoc.clone().add(0, 1.0, 0), 22, 0.7, 0.5, 0.7, 0.15);
+
+            if (farmDetector.isLocationEligible(tLoc) && !target.isInvulnerable()
+                    && target.getGameMode() != GameMode.CREATIVE && target.getGameMode() != GameMode.SPECTATOR) {
+                double poolBefore = target.getHealth() + target.getAbsorptionAmount();
+                target.setNoDamageTicks(0);
+                target.damage(smashDamage, mob);
+                if (!target.isDead() && target.isValid()
+                        && (target.getHealth() + target.getAbsorptionAmount()) < poolBefore - 0.001) {
+                    Vector push = tLoc.toVector().subtract(mLoc.toVector());
+                    if (push.lengthSquared() < 0.01) push = new Vector(0, 1, 0);
+                    push.normalize().multiply(1.05).setY(0.58);
+                    target.setVelocity(push);
+                    target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 50, 1, true, true));
+                    plugin.getMessageManager().sendActionBar(target, "combat.mace-smash-hit", Map.of());
+                }
+            }
+
+            // Wind Burst rebound after Mace Smash like a skilled PvP player
+            mob.setVelocity(new Vector(0, 0.78, 0));
+            world.playSound(mLoc, Sound.ENTITY_WIND_CHARGE_WIND_BURST, 0.9f, 1.2f);
+        } else if (timedOut) {
+            st.diving = false;
+            st.airTicks = 0;
+            mob.setGliding(false);
         }
     }
 

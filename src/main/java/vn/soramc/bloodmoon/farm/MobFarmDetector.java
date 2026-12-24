@@ -66,6 +66,10 @@ public final class MobFarmDetector {
             boolean oceanOrSkyFarm
     ) {
         public boolean looksLikeSafeHome() {
+            // Even near ocean/sky, a furnished player home with beds/furnaces/crafting tables and no spawner/heavy farm stays safe
+            if (spawnerCount == 0 && homeBlockScore >= 4 && farmBlockScore < 6) {
+                return true;
+            }
             return spawnerCount == 0 && !oceanOrSkyFarm && homeBlockScore >= 2 && farmBlockScore < 4;
         }
 
@@ -513,7 +517,7 @@ public final class MobFarmDetector {
     }
 
     /**
-     * Bounded chunk-safe local structural scan (7x5x7) distinguishing genuine mob farms
+     * Bounded chunk-safe local structural scan (11x9x11) distinguishing genuine mob farms
      * (spawners, ocean/sky mega farms, hopper/campfire/magma/water kill chambers) from player houses.
      */
     public StructureProfile analyzeStructure(Location center) {
@@ -532,21 +536,29 @@ public final class MobFarmDetector {
         int waterSeen = 0;
         int hopperSeen = 0;
         int trapdoorOrSlabSeen = 0;
+        int signOrButtonSeen = 0;
+        int darkEnclosedAir = 0;
+        int chestOrBarrelSeen = 0;
+        int seaLevel = world.getSeaLevel();
 
-        for (int dx = -3; dx <= 3; dx++) {
+        for (int dx = -5; dx <= 5; dx++) {
             int bx = cx + dx;
-            for (int dz = -3; dz <= 3; dz++) {
+            for (int dz = -5; dz <= 5; dz++) {
                 int bz = cz + dz;
                 if (!world.isChunkLoaded(bx >> 4, bz >> 4)) {
                     continue;
                 }
-                for (int dy = -2; dy <= 2; dy++) {
+                for (int dy = -4; dy <= 4; dy++) {
                     int by = cy + dy;
                     if (by < world.getMinHeight() || by >= world.getMaxHeight()) {
                         continue;
                     }
-                    Material mat = world.getBlockAt(bx, by, bz).getType();
+                    Block block = world.getBlockAt(bx, by, bz);
+                    Material mat = block.getType();
                     if (mat.isAir()) {
+                        if (block.getLightFromSky() == 0 && block.getLightFromBlocks() <= 2) {
+                            darkEnclosedAir++;
+                        }
                         continue;
                     }
                     String name = mat.name();
@@ -554,16 +566,25 @@ public final class MobFarmDetector {
                         spawners++;
                         farmScore += 6;
                     } else if (mat == Material.WATER) {
-                        waterSeen++;
+                        // Exclude natural ocean/river surface water at or below sea level so piers/ocean homes aren't miscounted
+                        if (by > seaLevel) {
+                            waterSeen++;
+                        }
                     } else if (mat == Material.HOPPER) {
                         hopperSeen++;
                         farmScore += 2;
                     } else if (mat == Material.CAMPFIRE || mat == Material.SOUL_CAMPFIRE
                             || mat == Material.MAGMA_BLOCK || mat == Material.SCAFFOLDING
-                            || mat == Material.COBWEB) {
+                            || mat == Material.COBWEB || mat == Material.CACTUS
+                            || mat == Material.DISPENSER || mat == Material.OBSERVER) {
                         farmScore += 2;
                     } else if (name.endsWith("_TRAPDOOR") || name.endsWith("_SLAB")) {
                         trapdoorOrSlabSeen++;
+                    } else if (name.endsWith("_SIGN") || name.endsWith("_WALL_SIGN")
+                            || name.endsWith("_BUTTON") || name.endsWith("_FENCE_GATE")) {
+                        signOrButtonSeen++;
+                    } else if (mat == Material.CHEST || mat == Material.TRAPPED_CHEST || mat == Material.BARREL) {
+                        chestOrBarrelSeen++;
                     } else if (name.endsWith("_BED") || mat == Material.CRAFTING_TABLE
                             || mat == Material.ENCHANTING_TABLE || mat == Material.BOOKSHELF
                             || mat == Material.FURNACE || mat == Material.BLAST_FURNACE
@@ -571,7 +592,10 @@ public final class MobFarmDetector {
                             || mat == Material.LECTERN || mat == Material.FLOWER_POT
                             || mat == Material.ANVIL || mat == Material.CHIPPED_ANVIL
                             || mat == Material.DAMAGED_ANVIL || mat == Material.SMITHING_TABLE
-                            || mat == Material.CARTOGRAPHY_TABLE || mat == Material.LOOM) {
+                            || mat == Material.CARTOGRAPHY_TABLE || mat == Material.LOOM
+                            || mat == Material.GRINDSTONE || mat == Material.STONECUTTER
+                            || mat == Material.JUKEBOX || mat == Material.BELL
+                            || name.endsWith("_CARPET") || mat == Material.LANTERN || mat == Material.SOUL_LANTERN) {
                         homeScore += 1;
                     }
                 }
@@ -580,22 +604,58 @@ public final class MobFarmDetector {
         if (waterSeen >= 3) {
             farmScore += 2;
         }
-        // Trapdoors/slabs only count toward farm score when paired with water/hoppers (not normal house roofs/floors!)
-        if ((waterSeen >= 2 || hopperSeen >= 1) && trapdoorOrSlabSeen >= 2) {
-            farmScore += Math.min(2, trapdoorOrSlabSeen / 2);
+        // Classic basic mob farms: water flushing + trapdoors/slabs/signs/buttons or hoppers
+        if ((waterSeen >= 2 || hopperSeen >= 1) && (trapdoorOrSlabSeen >= 2 || signOrButtonSeen >= 2)) {
+            farmScore += Math.min(4, (trapdoorOrSlabSeen + signOrButtonSeen) / 2);
+        }
+        // Dark-room mob grinder signature: large unlit enclosed chamber paired with water/hoppers/trapdoors
+        if (darkEnclosedAir >= 20 && (waterSeen >= 2 || hopperSeen >= 1 || trapdoorOrSlabSeen >= 4)) {
+            farmScore += 3;
+        }
+        // Storage rooms without hoppers lean toward player homes, not mob farms
+        if (hopperSeen == 0 && chestOrBarrelSeen >= 3) {
+            homeScore += 2;
         }
 
-        boolean oceanSky = isOceanOrSkyMegaFarm(world, cx, cy, cz);
+        boolean oceanSky = isOceanOrSkyMegaFarm(world, cx, cy, cz, farmScore, darkEnclosedAir, hopperSeen, spawners);
         return new StructureProfile(spawners, Math.min(farmScore, 20), Math.min(homeScore, 15), oceanSky);
     }
 
-    private boolean isOceanOrSkyMegaFarm(World world, int x, int y, int z) {
-        if (y < config.getOceanSkyFarmMinY() || !world.isChunkLoaded(x >> 4, z >> 4)) {
+    private boolean isOceanOrSkyMegaFarm(World world, int x, int y, int z, int farmScore,
+                                         int darkEnclosedAir, int hopperSeen, int spawners) {
+        if (!world.isChunkLoaded(x >> 4, z >> 4)) {
             return false;
         }
         String biomeKey = world.getBiome(x, y, z).getKey().getKey().toLowerCase(Locale.ROOT);
-        if (biomeKey.contains("ocean") || biomeKey.contains("river")) {
-            return true;
+        boolean isOceanOrRiver = biomeKey.contains("ocean") || biomeKey.contains("river");
+
+        // Ocean Mob Farm: detected starting at ocean-farm-min-y (default Y >= 66) above ocean water
+        if (isOceanOrRiver && y >= config.getOceanFarmMinY()) {
+            if (y >= config.getOceanSkyFarmMinY()) {
+                return true;
+            }
+            int waterOrAirBelow = 0;
+            boolean sawWater = false;
+            for (int dy = 2; dy <= 24; dy += 2) {
+                int checkY = y - dy;
+                if (checkY < world.getMinHeight()) break;
+                Material below = world.getBlockAt(x, checkY, z).getType();
+                if (below == Material.WATER) {
+                    sawWater = true;
+                    waterOrAirBelow++;
+                } else if (below.isAir()) {
+                    waterOrAirBelow++;
+                }
+            }
+            if (sawWater && waterOrAirBelow >= 4
+                    && (farmScore >= 4 || hopperSeen >= 1 || spawners >= 1 || darkEnclosedAir >= 20)) {
+                return true;
+            }
+        }
+
+        // Sky Mega Farm (any biome at high altitude with open air/water below)
+        if (y < config.getOceanSkyFarmMinY()) {
+            return false;
         }
         int openAirOrWaterBelow = 0;
         for (int dy = 4; dy <= 28; dy += 3) {

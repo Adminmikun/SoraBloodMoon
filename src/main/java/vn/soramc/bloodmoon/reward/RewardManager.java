@@ -10,6 +10,7 @@ import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.Damageable;
+import org.bukkit.inventory.meta.FireworkMeta;
 import org.bukkit.inventory.meta.ItemMeta;
 import vn.soramc.bloodmoon.SoraBloodMoonPlugin;
 import vn.soramc.bloodmoon.config.ConfigManager;
@@ -25,6 +26,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
@@ -41,6 +44,7 @@ public final class RewardManager {
     private final MessageManager messages;
     private final StorageManager storage;
     private final VaultHook vault;
+    private final Map<UUID, Long> capNoticeCooldown = new ConcurrentHashMap<>();
     private boolean warnedNoVault = false;
 
     public RewardManager(SoraBloodMoonPlugin plugin, ConfigManager config, MessageManager messages,
@@ -53,6 +57,14 @@ public final class RewardManager {
     }
 
     public void handleBloodMoonMobDeath(EntityDeathEvent event, LivingEntity mob, BloodMobType mobType) {
+        // Hard anti-farm/anti-dupe guard: Blood Moon mobs NEVER drop Mace, Elytra, Totem, or Wind Charge
+        event.getDrops().removeIf(item -> item != null && (
+                item.getType() == Material.MACE
+                || item.getType() == Material.ELYTRA
+                || item.getType() == Material.TOTEM_OF_UNDYING
+                || item.getType() == Material.WIND_CHARGE
+        ));
+
         Player killer = mob.getKiller();
 
         // Anti-AFK guard: block wolf/tamed pet kills if configured
@@ -74,28 +86,39 @@ public final class RewardManager {
         }
 
         // 2. Low-chance equipped gear drop (ONLY plugin-tagged gear — zero chance of duplicating player items!)
+        boolean bossTier = mobType.isBossTier();
         ThreadLocalRandom rnd = ThreadLocalRandom.current();
-        if (config.isEquipmentDropEnabled() && rnd.nextDouble() < config.getEquipmentDropChance(mobType.isMutant())) {
-            ItemStack droppedPiece = pickEquippedGearDrop(mob);
-            if (droppedPiece != null) {
-                event.getDrops().add(droppedPiece);
+        if (mobType == BloodMobType.MACE_ELYTRA) {
+            // Mace + Elytra zombies NEVER drop Mace, Elytra, or armor — at most flight Firework Rockets
+            if (rnd.nextDouble() < config.getMaceFireworkDropChance()) {
+                int minAmt = config.getMaceFireworkDropMin();
+                int maxAmt = config.getMaceFireworkDropMax();
+                int amt = minAmt >= maxAmt ? minAmt : rnd.nextInt(minAmt, maxAmt + 1);
+                event.getDrops().add(createFlightFirework(amt, config.getMaceFireworkFlightPower()));
             }
-        }
+        } else {
+            if (config.isEquipmentDropEnabled() && rnd.nextDouble() < config.getEquipmentDropChance(bossTier)) {
+                ItemStack droppedPiece = pickEquippedGearDrop(mob);
+                if (droppedPiece != null) {
+                    event.getDrops().add(droppedPiece);
+                }
+            }
 
-        // 3. Low-chance rare item drop
-        if (config.isRareDropEnabled() && rnd.nextDouble() < config.getRareDropChance(mobType.isMutant())) {
-            ItemStack rareItem = rollRareDrop();
-            if (rareItem != null) {
-                event.getDrops().add(rareItem);
-                if (killer != null) {
-                    messages.send(killer, "rewards.rare-drop-notice", Map.of(
-                            "item", formatMaterialName(rareItem.getType()) + " x" + rareItem.getAmount()
-                    ));
+            // 3. Low-chance rare item drop
+            if (config.isRareDropEnabled() && rnd.nextDouble() < config.getRareDropChance(bossTier)) {
+                ItemStack rareItem = rollRareDrop();
+                if (rareItem != null) {
+                    event.getDrops().add(rareItem);
+                    if (killer != null) {
+                        messages.send(killer, "rewards.rare-drop-notice", Map.of(
+                                "item", formatMaterialName(rareItem.getType()) + " x" + rareItem.getAmount()
+                        ));
+                    }
                 }
             }
         }
 
-        // 4. Player stats & 10-kill -> $2,000 Vault milestone
+        // 4. Player stats & direct per-kill Vault reward (500đ normal, 1,000đ Mutant/Titan) + optional milestone
         if (killer == null) {
             return;
         }
@@ -103,46 +126,39 @@ public final class RewardManager {
         plugin.getBloodMoonManager().recordBloodMoonKill(mob.getWorld(), killer);
         int killsRequired = config.getKillsRequiredForReward();
         PlayerStats stats = storage.getOrCreateStats(killer.getUniqueId(), killer.getName());
-        int milestonesHit = stats.recordKill(killer.getName(), mobType.isMutant(), killsRequired);
+        int milestonesHit = stats.recordKill(killer.getName(), bossTier, killsRequired);
+        String todayUtc7 = TimeUtil.todayDateKey();
+        double dailyCap = config.getDailyMoneyCapUtc7();
+        int nightKills = plugin.getBloodMoonManager().getPlayerNightKills(killer.getUniqueId());
+
+        if (config.isPerKillMoneyEnabled()) {
+            double killReward = config.getPerKillMoney(mobType);
+            if (killReward > 0.0) {
+                double payout = applyDailyCap(killer, stats, todayUtc7, dailyCap, killReward);
+                if (payout > 0.0 && depositViaVault(killer, payout)) {
+                    stats.recordMoneyEarned(payout, todayUtc7);
+                    messages.sendActionBar(killer, "rewards.kill-money-actionbar", Map.of(
+                            "mob", mobType.getPlainName(),
+                            "reward", formatMoney(payout),
+                            "night_kills", String.valueOf(nightKills)
+                    ));
+                }
+            }
+        }
 
         double rewardPerMilestone = config.getKillMilestoneMoney();
         if (config.isKillMilestoneEnabled() && milestonesHit > 0 && rewardPerMilestone > 0.0) {
-            double totalPayout = milestonesHit * rewardPerMilestone;
-            String todayUtc7 = TimeUtil.todayDateKey();
-            double dailyCap = config.getDailyMoneyCapUtc7();
-
-            if (dailyCap > 0.0) {
-                double earnedToday = stats.getDailyMoneyEarned(todayUtc7);
-                double remainingCap = Math.max(0.0, dailyCap - earnedToday);
-                if (remainingCap <= 0.0) {
-                    messages.send(killer, "rewards.daily-cap-reached");
-                    totalPayout = 0.0;
-                } else {
-                    totalPayout = Math.min(totalPayout, remainingCap);
-                }
+            double totalPayout = applyDailyCap(killer, stats, todayUtc7, dailyCap, milestonesHit * rewardPerMilestone);
+            if (totalPayout > 0.0 && depositViaVault(killer, totalPayout)) {
+                stats.recordMoneyEarned(totalPayout, todayUtc7);
+                killer.playSound(killer.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.9f, 1.2f);
+                messages.send(killer, "rewards.milestone-achieved", Map.of(
+                        "required", String.valueOf(killsRequired),
+                        "reward", formatMoney(totalPayout),
+                        "night_kills", String.valueOf(nightKills)
+                ));
             }
-
-            if (totalPayout > 0.0) {
-                if (!vault.isAvailable()) {
-                    vault.setup(); // Lazy retry in case economy provider registered late
-                }
-                if (vault.isAvailable()) {
-                    if (vault.deposit(killer, totalPayout)) {
-                        stats.recordMoneyEarned(totalPayout, todayUtc7);
-                        int nightKills = plugin.getBloodMoonManager().getPlayerNightKills(killer.getUniqueId());
-                        killer.playSound(killer.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.9f, 1.2f);
-                        messages.send(killer, "rewards.milestone-achieved", Map.of(
-                                "required", String.valueOf(killsRequired),
-                                "reward", formatMoney(totalPayout),
-                                "night_kills", String.valueOf(nightKills)
-                        ));
-                    }
-                } else if (!warnedNoVault) {
-                    warnedNoVault = true;
-                    plugin.getLogger().warning("Vault Economy provider not found — Blood Moon money milestone payouts are skipped until an Economy plugin is active.");
-                }
-            }
-        } else if (config.isKillMilestoneEnabled()) {
+        } else if (config.isKillMilestoneEnabled() && !config.isPerKillMoneyEnabled()) {
             messages.sendActionBar(killer, "rewards.kill-progress-actionbar", Map.of(
                     "progress", String.valueOf(stats.getMilestoneProgress()),
                     "required", String.valueOf(killsRequired),
@@ -199,12 +215,22 @@ public final class RewardManager {
             return;
         }
         Material mat = item.getType();
-        if (mat == Material.TNT || mat == Material.FLINT_AND_STEEL || mat.isBlock()) {
+        if (mat == Material.TNT || mat == Material.FLINT_AND_STEEL || mat == Material.TOTEM_OF_UNDYING
+                || mat == Material.ELYTRA || mat == Material.MACE || mat == Material.WIND_CHARGE || mat.isBlock()) {
             return;
         }
         if (mat.getMaxDurability() > 0) {
             list.add(item);
         }
+    }
+
+    private ItemStack createFlightFirework(int amount, int power) {
+        ItemStack rocket = new ItemStack(Material.FIREWORK_ROCKET, Math.max(1, amount));
+        if (rocket.getItemMeta() instanceof FireworkMeta fwMeta) {
+            fwMeta.setPower(Math.max(1, Math.min(3, power)));
+            rocket.setItemMeta(fwMeta);
+        }
+        return rocket;
     }
 
     private ItemStack rollRareDrop() {
@@ -228,6 +254,41 @@ public final class RewardManager {
             }
         }
         return null;
+    }
+
+    private double applyDailyCap(Player killer, PlayerStats stats, String todayUtc7, double dailyCap, double requested) {
+        if (dailyCap <= 0.0) {
+            return requested;
+        }
+        double earnedToday = stats.getDailyMoneyEarned(todayUtc7);
+        double remainingCap = Math.max(0.0, dailyCap - earnedToday);
+        if (remainingCap <= 0.0) {
+            long now = System.currentTimeMillis();
+            Long lastNotice = capNoticeCooldown.get(killer.getUniqueId());
+            if (lastNotice == null || now - lastNotice >= 60_000L) {
+                if (capNoticeCooldown.size() > 512) {
+                    capNoticeCooldown.clear();
+                }
+                capNoticeCooldown.put(killer.getUniqueId(), now);
+                messages.send(killer, "rewards.daily-cap-reached");
+            }
+            return 0.0;
+        }
+        return Math.min(requested, remainingCap);
+    }
+
+    private boolean depositViaVault(Player killer, double amount) {
+        if (!vault.isAvailable()) {
+            vault.setup();
+        }
+        if (vault.isAvailable()) {
+            return vault.deposit(killer, amount);
+        }
+        if (!warnedNoVault) {
+            warnedNoVault = true;
+            plugin.getLogger().warning("Vault Economy provider not found — Blood Moon money payouts are skipped until an Economy plugin is active.");
+        }
+        return false;
     }
 
     private static String formatMoney(double amount) {

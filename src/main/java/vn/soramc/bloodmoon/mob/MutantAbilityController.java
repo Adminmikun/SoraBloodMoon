@@ -3,6 +3,8 @@ package vn.soramc.bloodmoon.mob;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
+import org.bukkit.Color;
+import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
@@ -10,7 +12,11 @@ import org.bukkit.block.Block;
 import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Monster;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.ThrownPotion;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.PotionMeta;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
@@ -69,11 +75,21 @@ public final class MutantAbilityController {
                     continue;
                 }
                 BloodMobType type = factory.getMobType(mob);
-                if (type == null || !type.isMutant()) {
+                if (type == null) {
                     continue;
                 }
 
                 UUID id = mob.getUniqueId();
+                if (type == BloodMobType.BLOOD_WITCH) {
+                    alive.add(id);
+                    tickBloodWitchSupport(mob, world, now);
+                    continue;
+                }
+
+                if (!type.isBossTier()) {
+                    continue;
+                }
+
                 alive.add(id);
 
                 if (!(mob.getTarget() instanceof Player target) || !target.isValid() || target.isDead()) {
@@ -92,21 +108,22 @@ public final class MutantAbilityController {
                 }
 
                 double dist = mob.getLocation().distance(target.getLocation());
+                boolean isTitan = type.isTitan();
                 boolean used = switch (type) {
-                    case MUTANT_ZOMBIE -> performZombieAbility(mob, target, dist);
-                    case MUTANT_SKELETON -> performSkeletonVolley(mob, target, dist);
-                    case MUTANT_CREEPER -> performCreeperLeap(mob, target, dist);
-                    case MUTANT_SPIDER -> performSpiderPounce(mob, target, dist);
+                    case MUTANT_ZOMBIE, TITAN_ZOMBIE -> performZombieAbility(mob, target, dist, isTitan);
+                    case MUTANT_SKELETON, TITAN_SKELETON -> performSkeletonVolley(mob, target, dist, isTitan);
+                    case MUTANT_CREEPER, TITAN_CREEPER -> performCreeperLeap(mob, target, dist, isTitan);
+                    case MUTANT_SPIDER, TITAN_SPIDER -> performSpiderPounce(mob, target, dist, isTitan);
                     case MUTANT_ENDERMAN -> performEndermanBlink(mob, target, dist);
                     default -> false;
                 };
 
                 if (used) {
                     int cdSec = switch (type) {
-                        case MUTANT_ZOMBIE -> config.getMutantCooldownSeconds("zombie-slam", 8);
-                        case MUTANT_SKELETON -> config.getMutantCooldownSeconds("skeleton-volley", 6);
-                        case MUTANT_CREEPER -> config.getMutantCooldownSeconds("creeper-leap", 7);
-                        case MUTANT_SPIDER -> config.getMutantCooldownSeconds("spider-pounce", 6);
+                        case MUTANT_ZOMBIE, TITAN_ZOMBIE -> config.getMutantCooldownSeconds("zombie-slam", 8);
+                        case MUTANT_SKELETON, TITAN_SKELETON -> config.getMutantCooldownSeconds("skeleton-volley", 6);
+                        case MUTANT_CREEPER, TITAN_CREEPER -> config.getMutantCooldownSeconds("creeper-leap", 7);
+                        case MUTANT_SPIDER, TITAN_SPIDER -> config.getMutantCooldownSeconds("spider-pounce", 6);
                         case MUTANT_ENDERMAN -> config.getMutantCooldownSeconds("enderman-pull", 9);
                         default -> 8;
                     };
@@ -118,22 +135,25 @@ public final class MutantAbilityController {
         abilityCooldowns.keySet().retainAll(alive);
     }
 
-    private boolean performZombieAbility(Monster mob, Player target, double dist) {
+    private boolean performZombieAbility(Monster mob, Player target, double dist, boolean isTitan) {
         Location center = mob.getLocation();
-        if (dist <= 5.2) {
+        double slamRange = isTitan ? 7.5 : 5.2;
+        if (dist <= slamRange) {
             World w = center.getWorld();
-            w.playSound(center, Sound.ENTITY_RAVAGER_ROAR, 1.1f, 0.75f);
-            w.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 0.9f);
-            w.spawnParticle(Particle.EXPLOSION, center.clone().add(0, 0.4, 0), 8, 1.5, 0.3, 1.5, 0.05);
-            w.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, center.clone().add(0, 0.3, 0), 18, 2.0, 0.2, 2.0, 0.05);
+            w.playSound(center, Sound.ENTITY_RAVAGER_ROAR, isTitan ? 1.5f : 1.1f, isTitan ? 0.55f : 0.75f);
+            w.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, isTitan ? 1.2f : 0.8f, 0.85f);
+            w.spawnParticle(Particle.EXPLOSION, center.clone().add(0, 0.4, 0), isTitan ? 14 : 8, isTitan ? 2.5 : 1.5, 0.4, isTitan ? 2.5 : 1.5, 0.05);
+            w.spawnParticle(Particle.CAMPFIRE_COSY_SMOKE, center.clone().add(0, 0.3, 0), isTitan ? 28 : 18, isTitan ? 3.2 : 2.0, 0.2, isTitan ? 3.2 : 2.0, 0.05);
 
+            double hitRadSq = (slamRange + 0.5) * (slamRange + 0.5);
+            double slamDmg = isTitan ? 11.0 : 7.0;
             for (Player p : w.getPlayers()) {
                 if (!p.isValid() || p.isDead() || p.isInvulnerable()) continue;
                 if (p.getGameMode() == GameMode.CREATIVE || p.getGameMode() == GameMode.SPECTATOR) continue;
                 if (!plugin.getMobFarmDetector().isLocationEligible(p.getLocation())) continue;
-                if (p.getLocation().distanceSquared(center) <= 5.5 * 5.5) {
+                if (p.getLocation().distanceSquared(center) <= hitRadSq) {
                     double poolBefore = p.getHealth() + p.getAbsorptionAmount();
-                    p.damage(7.0, mob);
+                    p.damage(slamDmg, mob);
                     if (!p.isDead() && p.isValid() && (p.getHealth() + p.getAbsorptionAmount()) < poolBefore - 0.001) {
                         Vector push = p.getLocation().toVector().subtract(center.toVector());
                         if (push.lengthSquared() < 0.01) push = new Vector(0, 1, 0);
@@ -155,8 +175,8 @@ public final class MutantAbilityController {
         return false;
     }
 
-    private boolean performSkeletonVolley(Monster mob, Player target, double dist) {
-        if (dist < 3.0 || dist > 22.0 || !mob.hasLineOfSight(target)) {
+    private boolean performSkeletonVolley(Monster mob, Player target, double dist, boolean isTitan) {
+        if (dist < 3.0 || dist > 26.0 || !mob.hasLineOfSight(target)) {
             return false;
         }
         Location eye = mob.getEyeLocation();
@@ -164,7 +184,7 @@ public final class MutantAbilityController {
         if (rawDir.lengthSquared() < 0.01) return false;
         Vector baseDir = rawDir.normalize();
 
-        double[] yawOffsets = {-0.17, 0.0, 0.17};
+        double[] yawOffsets = isTitan ? new double[]{-0.28, -0.14, 0.0, 0.14, 0.28} : new double[]{-0.17, 0.0, 0.17};
         for (double angle : yawOffsets) {
             Vector dir = baseDir.clone().rotateAroundY(angle).multiply(1.75);
             Arrow arrow = mob.launchProjectile(Arrow.class, dir);
@@ -176,20 +196,23 @@ public final class MutantAbilityController {
         return true;
     }
 
-    private boolean performCreeperLeap(Monster mob, Player target, double dist) {
+    private boolean performCreeperLeap(Monster mob, Player target, double dist, boolean isTitan) {
         Location center = mob.getLocation();
         World w = center.getWorld();
-        if (dist <= 4.2 && mob.hasLineOfSight(target)) {
+        double shockDist = isTitan ? 6.2 : 4.2;
+        if (dist <= shockDist && mob.hasLineOfSight(target)) {
             // Non-block-breaking shockwave blast (matches GUI & README description while staying 100% Claim-safe)
-            w.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 1.0f, 1.15f);
-            w.spawnParticle(Particle.EXPLOSION, center.clone().add(0, 0.6, 0), 6, 1.2, 0.5, 1.2, 0.05);
+            w.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, isTitan ? 1.4f : 1.0f, isTitan ? 0.85f : 1.15f);
+            w.spawnParticle(Particle.EXPLOSION, center.clone().add(0, 0.6, 0), isTitan ? 12 : 6, isTitan ? 2.0 : 1.2, 0.6, isTitan ? 2.0 : 1.2, 0.05);
+            double radSq = (shockDist + 0.5) * (shockDist + 0.5);
+            double dmg = isTitan ? 10.0 : 6.0;
             for (Player p : w.getPlayers()) {
                 if (!p.isValid() || p.isDead() || p.isInvulnerable()) continue;
                 if (p.getGameMode() == GameMode.CREATIVE || p.getGameMode() == GameMode.SPECTATOR) continue;
                 if (!plugin.getMobFarmDetector().isLocationEligible(p.getLocation())) continue;
-                if (p.getLocation().distanceSquared(center) <= 4.5 * 4.5) {
+                if (p.getLocation().distanceSquared(center) <= radSq) {
                     double poolBefore = p.getHealth() + p.getAbsorptionAmount();
-                    p.damage(6.0, mob);
+                    p.damage(dmg, mob);
                     if (!p.isDead() && p.isValid() && (p.getHealth() + p.getAbsorptionAmount()) < poolBefore - 0.001) {
                         Vector push = p.getLocation().toVector().subtract(center.toVector());
                         if (push.lengthSquared() < 0.01) push = new Vector(0, 1, 0);
@@ -211,8 +234,8 @@ public final class MutantAbilityController {
         return true;
     }
 
-    private boolean performSpiderPounce(Monster mob, Player target, double dist) {
-        if (dist < 0.6 || dist > 11.0 || !mob.hasLineOfSight(target)) {
+    private boolean performSpiderPounce(Monster mob, Player target, double dist, boolean isTitan) {
+        if (dist < 0.6 || dist > (isTitan ? 15.0 : 11.0) || !mob.hasLineOfSight(target)) {
             return false;
         }
         Vector delta = target.getLocation().toVector().subtract(mob.getLocation().toVector());
@@ -260,5 +283,104 @@ public final class MutantAbilityController {
             target.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, 60, 0, true, true));
         }
         return true;
+    }
+
+    /**
+     * Blood Witch Support AI:
+     * Follows nearby Blood Moon allies (prioritizing Titans, Mutants, Mace-Elytra, and injured mobs)
+     * and throws real splash potions of Healing, Strength, and Invisibility to buff them.
+     */
+    private void tickBloodWitchSupport(Monster witch, World world, long now) {
+        double range = config.getWitchSupportRange();
+        double rangeSq = range * range;
+        Location wLoc = witch.getLocation();
+
+        LivingEntity bestAlly = null;
+        double bestScore = -1.0;
+
+        for (Entity nearby : witch.getNearbyEntities(range, 10.0, range)) {
+            if (!(nearby instanceof Monster ally) || ally.getUniqueId().equals(witch.getUniqueId())) {
+                continue;
+            }
+            if (!ally.isValid() || ally.isDead() || !factory.isBloodMoonMob(ally)) {
+                continue;
+            }
+            BloodMobType allyType = factory.getMobType(ally);
+            if (allyType == null || allyType == BloodMobType.BLOOD_WITCH || allyType == BloodMobType.TNT_BOMBER) {
+                continue;
+            }
+            double dSq = ally.getLocation().distanceSquared(wLoc);
+            if (dSq > rangeSq) {
+                continue;
+            }
+            double score = 10.0 - Math.sqrt(dSq) * 0.25;
+            if (allyType.isTitan()) score += 25.0;
+            else if (allyType.isMutant() || allyType == BloodMobType.MACE_ELYTRA) score += 15.0;
+            var maxAttr = ally.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+            if (maxAttr != null && ally.getHealth() < maxAttr.getValue() * 0.75) {
+                score += 20.0;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                bestAlly = ally;
+            }
+        }
+
+        if (bestAlly == null) {
+            return;
+        }
+
+        // Gently follow the ally if drifting too far (> 7 blocks), without entering safe zones
+        double allyDistSq = bestAlly.getLocation().distanceSquared(wLoc);
+        if (allyDistSq > 49.0 && plugin.getMobFarmDetector().isLocationEligible(bestAlly.getLocation())) {
+            Vector follow = bestAlly.getLocation().toVector().subtract(wLoc.toVector()).setY(0);
+            if (follow.lengthSquared() > 0.01) {
+                witch.setVelocity(follow.normalize().multiply(0.38).setY(0.15));
+            }
+        }
+
+        UUID id = witch.getUniqueId();
+        long cdUntil = abilityCooldowns.getOrDefault(id, 0L);
+        if (now < cdUntil || !witch.hasLineOfSight(bestAlly)) {
+            return;
+        }
+
+        var maxAttr = bestAlly.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+        boolean needsHeal = maxAttr != null && bestAlly.getHealth() < maxAttr.getValue() * 0.75;
+        boolean needsStrength = !bestAlly.hasPotionEffect(PotionEffectType.STRENGTH);
+        boolean needsInvis = !bestAlly.hasPotionEffect(PotionEffectType.INVISIBILITY);
+
+        String kind;
+        Color potionColor;
+        if (needsHeal) {
+            kind = "HEAL";
+            potionColor = Color.fromRGB(248, 36, 35);
+        } else if (needsStrength) {
+            kind = "STRENGTH";
+            potionColor = Color.fromRGB(147, 36, 35);
+        } else if (needsInvis) {
+            kind = "INVISIBILITY";
+            potionColor = Color.fromRGB(127, 131, 146);
+        } else {
+            return;
+        }
+
+        Location eye = witch.getEyeLocation();
+        Vector toAlly = bestAlly.getLocation().clone().add(0, 1.0, 0).toVector().subtract(eye.toVector());
+        double dist = Math.max(1.0, toAlly.length());
+        Vector launchVel = toAlly.normalize().multiply(Math.min(1.15, 0.55 + dist * 0.05)).setY(0.28 + Math.min(0.25, dist * 0.02));
+
+        ThrownPotion thrown = witch.launchProjectile(ThrownPotion.class, launchVel);
+        ItemStack potionItem = new ItemStack(Material.SPLASH_POTION);
+        if (potionItem.getItemMeta() instanceof PotionMeta meta) {
+            meta.setColor(potionColor);
+            potionItem.setItemMeta(meta);
+        }
+        thrown.setItem(potionItem);
+        factory.tagSupportPotion(thrown, kind);
+
+        world.playSound(eye, Sound.ENTITY_WITCH_THROW, 1.0f, 1.0f);
+        world.spawnParticle(Particle.WITCH, eye, 8, 0.3, 0.3, 0.3, 0.05);
+        abilityCooldowns.put(id, now + config.getWitchSupportCooldownSeconds() * 1000L);
     }
 }

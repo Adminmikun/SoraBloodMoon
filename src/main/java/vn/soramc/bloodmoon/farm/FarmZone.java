@@ -111,9 +111,6 @@ public final class FarmZone {
         if (type != ZoneType.AUTO_FARM) {
             return true;
         }
-        if (targetClaimOwner == null) {
-            return true;
-        }
         return Objects.equals(originClaimOwner, targetClaimOwner);
     }
 

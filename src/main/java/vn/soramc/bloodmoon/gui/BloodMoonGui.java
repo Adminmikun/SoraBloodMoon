@@ -108,44 +108,40 @@ public final class BloodMoonGui {
         PlayerStats.Snapshot snap = stats != null ? stats.snapshot(TimeUtil.todayDateKey()) : null;
         int totalKills = snap != null ? snap.totalKills() : 0;
         int mutantsKilled = snap != null ? snap.mutantsKilled() : 0;
-        int progress = snap != null ? snap.milestoneProgress() : 0;
         double moneyEarned = snap != null ? snap.totalMoneyEarned() : 0.0;
 
-        int req = config.getKillsRequiredForReward();
-        String rewardText = "$" + String.format(Locale.US, "%,.0f", config.getKillMilestoneMoney());
+        String normalKillText = String.format(Locale.US, "%,.0fđ", config.getNormalKillMoney());
+        String mutantKillText = String.format(Locale.US, "%,.0fđ", config.getMutantKillMoney());
         inv.setItem(SLOT_PLAYER_STATS, buildItem(
                 Material.DIAMOND_SWORD,
                 "<#ffaa00><bold>⚔ THỐNG KÊ SĂN QUÁI CỦA BẠN</bold>",
                 List.of(
                         "<gray>Hạ gục đêm nay: <#ff5555>" + bm.getPlayerNightKills(player.getUniqueId()) + " con",
                         "<gray>Tổng quái Trăng Máu đã hạ: <#ffaa00>" + totalKills + " con",
-                        "<gray>Quái Đột Biến (Mutant) đã hạ: <#cc33ff>" + mutantsKilled + " con",
+                        "<gray>Mutant / Khổng Lồ đã hạ: <#cc33ff>" + mutantsKilled + " con",
                         "",
-                        "<gray>Tiến độ mốc thưởng: <#55ff55>" + progress + "/" + req + " con <dark_gray>→ <gold>" + rewardText,
-                        "<gray>Tổng tiền đã nhận: <gold>$" + String.format(Locale.US, "%,.0f", moneyEarned),
+                        "<gray>Thưởng mỗi kill: <gold>" + normalKillText + " <dark_gray>| <light_purple>Mutant/Khổng Lồ: <gold>" + mutantKillText,
+                        "<gray>Tổng tiền đã nhận: <gold>" + String.format(Locale.US, "%,.0fđ", moneyEarned),
                         "",
-                        "<gray><i>Giết mỗi " + req + " quái Trăng Máu nhận ngay " + rewardText + " + tăng EXP!</i>"
+                        "<gray><i>Hạ quái Trăng Máu nhận tiền trực tiếp + tăng EXP & rơi đồ hiếm!</i>"
                 )
         ));
 
         // Slot 12: Mutant Mobs & Gear Info (reads live config percentages/multipliers)
         int equipPct = (int) Math.round(config.getEquipChance() * 100.0);
         String expMin = trimDecimal(config.getExpMultiplier(BloodMobType.ENHANCED));
-        String expMax = trimDecimal(config.getExpMultiplier(BloodMobType.MUTANT_ZOMBIE));
+        String expMax = trimDecimal(config.getExpMultiplier(BloodMobType.TITAN_ZOMBIE));
         inv.setItem(SLOT_MUTANT_INFO, buildItem(
                 Material.ZOMBIE_HEAD,
-                "<#cc0000><bold>☠ QUÁI ĐỘT BIẾN & TRANG BỊ</bold>",
+                "<#cc0000><bold>☠ QUÁI ĐỘT BIẾN, KHỔNG LỒ & MACE</bold>",
                 List.of(
-                        "<gray>• <red>" + equipPct + "% quái</red> mang giáp & vũ khí/công cụ <aqua>Sắt → Netherite</aqua>.",
-                        "<gray>• Quái trâu hơn, chạy nhanh hơn, đánh đau hơn.",
-                        "<gray>• <gold>5 dòng Mutant phóng to:</gold>",
-                        "<gray>  - <red>Mutant Zombie:</red> Dậm đất hất tung + làm chậm",
-                        "<gray>  - <red>Mutant Skeleton:</red> Bắn 3 mũi tên độc liên hoàn",
-                        "<gray>  - <red>Mutant Creeper:</red> Nhảy vồ + vụ nổ sốc",
-                        "<gray>  - <red>Mutant Spider:</red> Vồ nhanh + độc cấp II",
-                        "<gray>  - <red>Mutant Enderman:</red> Dịch chuyển sau lưng + bóng tối",
+                        "<gray>• <red>" + equipPct + "% quái</red> mang giáp <aqua>Sắt → Netherite</aqua> & <yellow>1–5 Totem</yellow>.",
+                        "<gray>• <aqua>Chiến Thần Mace:</aqua> Bay Elytra + lao xuống đập Mace PvP.",
+                        "<gray>• <light_purple>Phù Thủy Hỗ Trợ:</light_purple> Đi theo ném thuốc Hồi Máu / Sức Mạnh / Tàng Hình.",
+                        "<gray>• <dark_red>Quái Khổng Lồ (Titan):</dark_red> Cao to gấp 2.3–2.65x, máu cực trâu!",
+                        "<gray>• <gold>5 dòng Mutant phóng to:</gold> Zombie, Skeleton, Creeper, Spider, Enderman.",
                         "",
-                        "<gray>• Tỉ lệ thấp rơi trang bị & vật phẩm hiếm + <green>x" + expMin + " đến x" + expMax + " EXP</green>!"
+                        "<gray>• Rơi trang bị & vật phẩm hiếm + <green>x" + expMin + " đến x" + expMax + " EXP</green>!"
                 )
         ));
 
@@ -157,11 +153,11 @@ public final class BloodMoonGui {
                         "<gray>• <yellow>Quái Phá Farm (Cúp/Xẻng):</yellow> Đập xuyên tường/hố máy farm.",
                         "<gray>• <gold>Quái Bắc Block:</gold> Tự xếp cột & bắc cầu leo lên chỗ AFK.",
                         "<gray>  <white>(" + (config.isPlacedBlocksPersist() ? "Block quái đặt lên tồn tại vĩnh viễn!" : "Block tự dọn sau 60 giây.") + ")</white>",
-                        "<gray>• <#ff0044>Quái Cảm Tử TNT:</#ff0044> Lao vào kích nổ <#ff3333><bold>BỎ QUA TOTEM!</bold></#ff3333>",
+                        "<gray>• <#ff0044>Quái Cảm Tử TNT:</#ff0044> Không phá block, nổ chết player <#ff3333><bold>BỎ QUA TOTEM!</bold></#ff3333>",
                         "",
-                        "<green><bold>Quy tắc bảo vệ Claim:</bold></green>",
-                        "<gray>• Nhà & Claim bình thường <green>KHÔNG bị phá</green>.",
-                        "<gray>• Máy farm quái (kể cả trong Claim) <red>vẫn bị phá bình thường</red>.",
+                        "<green><bold>Quy tắc nhận diện Farm & Bảo vệ Nhà:</bold></green>",
+                        "<gray>• Nhà dân & Claim bình thường <green>KHÔNG bao giờ bị phá</green>.",
+                        "<gray>• Farm quái ngoài biển & farm cơ bản (kể cả Claim) <red>tự động bị phá</red>.",
                         "<gray>• Khối <aqua>Spawner</aqua> của người chơi <green>LUÔN ĐƯỢC BẢO VỆ</green>!"
                 )
         ));
@@ -174,7 +170,7 @@ public final class BloodMoonGui {
         } else {
             for (int i = 0; i < top.size(); i++) {
                 PlayerStats.Snapshot entry = top.get(i);
-                topLore.add(String.format(Locale.US, "<gold>#%d <white>%s <dark_gray>- <#ff5555>%d kill <gray>(<gold>$%,.0f<gray>)",
+                topLore.add(String.format(Locale.US, "<gold>#%d <white>%s <dark_gray>- <#ff5555>%d kill <gray>(<gold>%,.0fđ<gray>)",
                         i + 1, messages.escape(entry.name()), entry.totalKills(), entry.totalMoneyEarned()));
             }
         }

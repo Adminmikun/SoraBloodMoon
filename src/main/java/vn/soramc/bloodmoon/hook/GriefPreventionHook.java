@@ -63,10 +63,13 @@ public final class GriefPreventionHook {
         }
         try {
             Object owner = getOwnerNameMethod.invoke(claim);
-            return owner != null ? owner.toString() : "Unknown";
-        } catch (Exception e) {
-            return "Claim";
+            if (owner != null && !owner.toString().isBlank()) {
+                return owner.toString();
+            }
+        } catch (Exception ignored) {
+            // Fall through to unique claim identity fallback
         }
+        return "Claim#" + System.identityHashCode(claim);
     }
 
     private Object getClaimObject(Location location) {

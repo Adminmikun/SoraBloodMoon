@@ -44,6 +44,8 @@ public final class BloodMobFactory {
     private final NamespacedKey keyNightId;
     private final NamespacedKey keyGearTier;
     private final NamespacedKey keyPlacedBlocks;
+    private final NamespacedKey keyTotems;
+    private final NamespacedKey keySupportPotion;
 
     public BloodMobFactory(SoraBloodMoonPlugin plugin, ConfigManager config, MessageManager messages) {
         this.plugin = plugin;
@@ -55,6 +57,8 @@ public final class BloodMobFactory {
         this.keyNightId = new NamespacedKey(plugin, "bloodmoon_night_id");
         this.keyGearTier = new NamespacedKey(plugin, "bloodmoon_gear_tier");
         this.keyPlacedBlocks = new NamespacedKey(plugin, "placed_blocks");
+        this.keyTotems = new NamespacedKey(plugin, "bloodmoon_totems");
+        this.keySupportPotion = new NamespacedKey(plugin, "bloodmoon_support_potion");
     }
 
     public GearLoadoutService getGearService() {
@@ -100,6 +104,37 @@ public final class BloodMobFactory {
         int next = getPlacedBlocksCount(entity) + 1;
         entity.getPersistentDataContainer().set(keyPlacedBlocks, PersistentDataType.INTEGER, next);
         return next;
+    }
+
+    public int getRemainingTotems(LivingEntity entity) {
+        if (entity == null) {
+            return 0;
+        }
+        Integer count = entity.getPersistentDataContainer().get(keyTotems, PersistentDataType.INTEGER);
+        return count == null ? 0 : Math.max(0, count);
+    }
+
+    public int decrementTotems(LivingEntity entity) {
+        int left = Math.max(0, getRemainingTotems(entity) - 1);
+        if (left > 0) {
+            entity.getPersistentDataContainer().set(keyTotems, PersistentDataType.INTEGER, left);
+        } else {
+            entity.getPersistentDataContainer().remove(keyTotems);
+        }
+        return left;
+    }
+
+    public void tagSupportPotion(Entity projectile, String kind) {
+        if (projectile != null && kind != null) {
+            projectile.getPersistentDataContainer().set(keySupportPotion, PersistentDataType.STRING, kind);
+        }
+    }
+
+    public String getSupportPotionKind(Entity projectile) {
+        if (projectile == null) {
+            return null;
+        }
+        return projectile.getPersistentDataContainer().get(keySupportPotion, PersistentDataType.STRING);
     }
 
     /**
@@ -192,28 +227,42 @@ public final class BloodMobFactory {
 
     private BloodMobType rollArchetypeFor(EntityType entityType) {
         double roll = ThreadLocalRandom.current().nextDouble();
+        double titanChance = config.getTitanChance();
         double mutantChance = config.getMutantChance();
 
+        if (entityType == EntityType.WITCH) {
+            return BloodMobType.BLOOD_WITCH;
+        }
         if (isZombieLike(entityType)) {
-            double cMutant = mutantChance;
-            double cTnt = cMutant + config.getTntBomberChance();
+            double cTitan = titanChance;
+            double cMutant = cTitan + mutantChance;
+            double cMace = cMutant + config.getMaceElytraChance();
+            double cTnt = cMace + config.getTntBomberChance();
             double cBreacher = cTnt + config.getBreacherChance();
             double cBuilder = cBreacher + config.getBuilderChance();
 
+            if (roll < cTitan) return BloodMobType.TITAN_ZOMBIE;
             if (roll < cMutant) return BloodMobType.MUTANT_ZOMBIE;
+            if (roll < cMace) return BloodMobType.MACE_ELYTRA;
             if (roll < cTnt) return BloodMobType.TNT_BOMBER;
             if (roll < cBreacher) return BloodMobType.BREACHER;
             if (roll < cBuilder) return BloodMobType.BUILDER;
             return BloodMobType.ENHANCED;
         }
         if (isSkeletonLike(entityType)) {
-            return roll < mutantChance ? BloodMobType.MUTANT_SKELETON : BloodMobType.ENHANCED;
+            if (roll < titanChance) return BloodMobType.TITAN_SKELETON;
+            if (roll < titanChance + mutantChance) return BloodMobType.MUTANT_SKELETON;
+            return BloodMobType.ENHANCED;
         }
         if (entityType == EntityType.CREEPER) {
-            return roll < mutantChance ? BloodMobType.MUTANT_CREEPER : BloodMobType.ENHANCED;
+            if (roll < titanChance) return BloodMobType.TITAN_CREEPER;
+            if (roll < titanChance + mutantChance) return BloodMobType.MUTANT_CREEPER;
+            return BloodMobType.ENHANCED;
         }
         if (entityType == EntityType.SPIDER || entityType == EntityType.CAVE_SPIDER) {
-            return roll < mutantChance ? BloodMobType.MUTANT_SPIDER : BloodMobType.ENHANCED;
+            if (roll < titanChance) return BloodMobType.TITAN_SPIDER;
+            if (roll < titanChance + mutantChance) return BloodMobType.MUTANT_SPIDER;
+            return BloodMobType.ENHANCED;
         }
         if (entityType == EntityType.ENDERMAN) {
             return roll < mutantChance ? BloodMobType.MUTANT_ENDERMAN : BloodMobType.ENHANCED;
@@ -235,13 +284,31 @@ public final class BloodMobFactory {
         double spdMult;
         double kbRes;
 
-        if (type.isMutant()) {
+        if (type.isTitan()) {
+            hpMult = config.getTitanHealthMultiplier();
+            dmgMult = config.getTitanDamageMultiplier();
+            spdMult = config.getTitanSpeedMultiplier();
+            kbRes = config.getTitanKnockbackResistance();
+            setAttributeBase(entity, Attribute.SCALE, config.getTitanScale(type));
+            setAttributeBase(entity, Attribute.STEP_HEIGHT, config.getTitanStepHeight());
+        } else if (type.isMutant()) {
             hpMult = config.getMutantHealthMultiplier();
             dmgMult = config.getMutantDamageMultiplier();
             spdMult = config.getMutantSpeedMultiplier();
             kbRes = config.getMutantKnockbackResistance();
             setAttributeBase(entity, Attribute.SCALE, config.getMutantScale(type));
             setAttributeBase(entity, Attribute.STEP_HEIGHT, config.getMutantStepHeight());
+        } else if (type == BloodMobType.MACE_ELYTRA) {
+            hpMult = config.getMaceHealthMultiplier();
+            dmgMult = config.getMaceDamageMultiplier();
+            spdMult = config.getMaceSpeedMultiplier();
+            kbRes = Math.min(0.65, config.getBaseKnockbackResistance() + 0.25);
+            setAttributeBase(entity, Attribute.STEP_HEIGHT, 1.0);
+        } else if (type == BloodMobType.BLOOD_WITCH) {
+            hpMult = config.getWitchHealthMultiplier();
+            dmgMult = config.getBaseDamageMultiplier();
+            spdMult = config.getBaseSpeedMultiplier() * 1.08;
+            kbRes = config.getBaseKnockbackResistance();
         } else if (type == BloodMobType.TNT_BOMBER) {
             hpMult = config.getTntHealthMultiplier();
             dmgMult = config.getBaseDamageMultiplier();
@@ -283,8 +350,62 @@ public final class BloodMobFactory {
             }
         }
 
+        // Roll 1-5 Totems of Undying for eligible Blood Moon mobs (never TNT_BOMBER)
+        int rolledTotems = rollTotemCount(type);
+        if (rolledTotems > 0) {
+            pdc.set(keyTotems, PersistentDataType.INTEGER, rolledTotems);
+            gearService.equipTotemVisualIfFree(entity);
+        }
+
         entity.customName(messages.parse(type.getMiniMessageName()));
-        entity.setCustomNameVisible(type.isMutant() || type == BloodMobType.TNT_BOMBER);
+        entity.setCustomNameVisible(type.isBossTier()
+                || type == BloodMobType.TNT_BOMBER
+                || type == BloodMobType.MACE_ELYTRA
+                || type == BloodMobType.BLOOD_WITCH);
+
+        // Spawn a Support Witch escort alongside Mutants/Titants when naturally spawned
+        if (!adminSpawned && type.isBossTier() && config.getWitchEscortChance() > 0.0
+                && ThreadLocalRandom.current().nextDouble() < config.getWitchEscortChance()) {
+            spawnEscortWitchNear(entity.getLocation(), nightId);
+        }
+    }
+
+    public int rollTotemCount(BloodMobType type) {
+        if (!config.isMobTotemsEnabled() || type == null || type == BloodMobType.TNT_BOMBER) {
+            return 0;
+        }
+        double chance = type.isTitan()
+                ? config.getMobTotemTitanChance()
+                : (type.isMutant() || type == BloodMobType.MACE_ELYTRA
+                ? config.getMobTotemMutantChance()
+                : config.getMobTotemNormalChance());
+        if (ThreadLocalRandom.current().nextDouble() >= chance) {
+            return 0;
+        }
+        int min = config.getMobTotemMin();
+        int max = config.getMobTotemMax();
+        return min >= max ? min : ThreadLocalRandom.current().nextInt(min, max + 1);
+    }
+
+    private void spawnEscortWitchNear(Location origin, long nightId) {
+        if (origin == null || origin.getWorld() == null) {
+            return;
+        }
+        Location loc = origin.clone().add(
+                ThreadLocalRandom.current().nextDouble(-2.5, 2.5),
+                0.0,
+                ThreadLocalRandom.current().nextDouble(-2.5, 2.5)
+        );
+        if (!origin.getWorld().isChunkLoaded(loc.getBlockX() >> 4, loc.getBlockZ() >> 4)) {
+            return;
+        }
+        boolean feetPassable = loc.getBlock().isPassable();
+        boolean headPassable = loc.clone().add(0, 1, 0).getBlock().isPassable();
+        Location spawnLoc = (feetPassable && headPassable) ? loc : origin;
+        Entity ent = origin.getWorld().spawnEntity(spawnLoc, EntityType.WITCH);
+        if (ent instanceof LivingEntity witch && witch.isValid() && !witch.isDead()) {
+            applyArchetype(witch, BloodMobType.BLOOD_WITCH, nightId, true);
+        }
     }
 
     private void multiplyAttribute(LivingEntity entity, Attribute attribute, double multiplier, double cap) {

@@ -140,13 +140,23 @@ public final class BloodMoonCommand implements CommandExecutor, TabCompleter {
         messages.sendRaw(sender, "<gray>Vùng Máy Farm đang kích hoạt: <#ff5555>" + farmDetector.getActiveFarmZoneCount());
         if (sender instanceof Player p) {
             PlayerStats stats = plugin.getStorageManager().getStatsIfPresent(p.getUniqueId());
-            int req = config.getKillsRequiredForReward();
-            int prog = stats != null ? stats.getMilestoneProgress() : 0;
             int total = stats != null ? stats.getTotalKills() : 0;
             double money = stats != null ? stats.getTotalMoneyEarned() : 0.0;
-            messages.sendRaw(sender, "<gray>Tiến độ của bạn: <#55ff55>" + prog + "/" + req
-                    + " <gray>(Tổng: <#ffaa00>" + total + " kill<gray>, Tiền: <gold>$"
-                    + String.format(Locale.US, "%,.0f", money) + "<gray>)");
+            if (config.isKillMilestoneEnabled()) {
+                int req = config.getKillsRequiredForReward();
+                int prog = stats != null ? stats.getMilestoneProgress() : 0;
+                messages.sendRaw(sender, "<gray>Tiến độ của bạn: <#55ff55>" + prog + "/" + req
+                        + " <gray>(Tổng: <#ffaa00>" + total + " kill<gray>, Tiền: <gold>"
+                        + String.format(Locale.US, "%,.0fđ", money) + "<gray>)");
+            } else {
+                messages.sendRaw(sender, "<gray>Thống kê của bạn: <#ffaa00>" + total
+                        + " kill <dark_gray>| <gray>Tiền đã nhận: <gold>"
+                        + String.format(Locale.US, "%,.0fđ", money)
+                        + " <dark_gray>(<gray>Thường: <gold>"
+                        + String.format(Locale.US, "%,.0fđ", config.getNormalKillMoney())
+                        + "<gray>, Mutant/Titan: <gold>"
+                        + String.format(Locale.US, "%,.0fđ", config.getMutantKillMoney()) + "<dark_gray>)");
+            }
         }
         messages.sendRaw(sender, "<gray>Giờ server: <white>" + TimeUtil.nowFormatted());
     }

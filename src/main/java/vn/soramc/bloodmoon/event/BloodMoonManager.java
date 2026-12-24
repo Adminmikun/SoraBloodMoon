@@ -48,7 +48,8 @@ public final class BloodMoonManager {
             EntityType.CREEPER,
             EntityType.SPIDER,
             EntityType.HUSK,
-            EntityType.ENDERMAN
+            EntityType.ENDERMAN,
+            EntityType.WITCH
     };
 
     public static final class BloodMoonSession {
@@ -241,7 +242,9 @@ public final class BloodMoonManager {
         messages.broadcastLines("bloodmoon.start-broadcast", Map.of(
                 "world", world.getName(),
                 "required", String.valueOf(config.getKillsRequiredForReward()),
-                "reward", String.format(Locale.US, "%,.0f", config.getKillMilestoneMoney())
+                "reward", String.format(Locale.US, "%,.0f", config.getKillMilestoneMoney()),
+                "normal_reward", String.format(Locale.US, "%,.0f", config.getNormalKillMoney()),
+                "mutant_reward", String.format(Locale.US, "%,.0f", config.getMutantKillMoney())
         ));
         for (Player player : world.getPlayers()) {
             player.showBossBar(bar);

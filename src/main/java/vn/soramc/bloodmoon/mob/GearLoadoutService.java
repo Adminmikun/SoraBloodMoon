@@ -89,14 +89,15 @@ public final class GearLoadoutService {
         boolean forceEquip = mobType == BloodMobType.BREACHER
                 || mobType == BloodMobType.BUILDER
                 || mobType == BloodMobType.TNT_BOMBER
-                || mobType.isMutant();
+                || mobType == BloodMobType.MACE_ELYTRA
+                || mobType.isBossTier();
 
         if (!forceEquip && rnd.nextDouble() > config.getEquipChance()) {
             return null;
         }
 
-        GearTier tier = rollTier(mobType.isMutant());
-        boolean enchant = rnd.nextDouble() < config.getEnchantChance() || mobType.isMutant();
+        GearTier tier = rollTier(mobType.isBossTier() || mobType == BloodMobType.MACE_ELYTRA);
+        boolean enchant = rnd.nextDouble() < config.getEnchantChance() || mobType.isBossTier() || mobType == BloodMobType.MACE_ELYTRA;
 
         // Equip armor (Iron tier or higher!)
         if (mobType == BloodMobType.TNT_BOMBER) {
@@ -104,8 +105,13 @@ public final class GearLoadoutService {
             eq.setChestplate(makeArmor(tier, ArmorSlot.CHESTPLATE, enchant));
             eq.setLeggings(makeArmor(tier, ArmorSlot.LEGGINGS, enchant));
             eq.setBoots(makeArmor(tier, ArmorSlot.BOOTS, enchant));
+        } else if (mobType == BloodMobType.MACE_ELYTRA) {
+            eq.setHelmet(makeArmor(tier, ArmorSlot.HELMET, true));
+            eq.setChestplate(tagAsPluginGear(new ItemStack(Material.ELYTRA)));
+            eq.setLeggings(makeArmor(tier, ArmorSlot.LEGGINGS, true));
+            eq.setBoots(makeArmor(tier, ArmorSlot.BOOTS, true));
         } else {
-            boolean fullSet = mobType.isMutant() || rnd.nextDouble() < 0.65;
+            boolean fullSet = mobType.isBossTier() || rnd.nextDouble() < 0.65;
             if (fullSet || rnd.nextDouble() < 0.85) {
                 eq.setHelmet(makeArmor(tier, ArmorSlot.HELMET, enchant));
             }
@@ -138,8 +144,12 @@ public final class GearLoadoutService {
                 eq.setItemInMainHand(new ItemStack(Material.TNT));
                 eq.setItemInOffHand(new ItemStack(Material.FLINT_AND_STEEL));
             }
-            case MUTANT_SKELETON -> eq.setItemInMainHand(makeBow(tier, true));
-            case MUTANT_ZOMBIE -> {
+            case MACE_ELYTRA -> {
+                eq.setItemInMainHand(makeMace(tier));
+                eq.setItemInOffHand(tagAsPluginGear(new ItemStack(Material.WIND_CHARGE, 8)));
+            }
+            case MUTANT_SKELETON, TITAN_SKELETON -> eq.setItemInMainHand(makeBow(tier, true));
+            case MUTANT_ZOMBIE, TITAN_ZOMBIE -> {
                 eq.setItemInMainHand(makeSwordOrAxe(tier, true));
                 if (rnd.nextDouble() < 0.45) {
                     eq.setItemInOffHand(tagAsPluginGear(new ItemStack(Material.SHIELD)));
@@ -297,8 +307,39 @@ public final class GearLoadoutService {
         return tagAsPluginGear(bow);
     }
 
+    public void equipTotemVisualIfFree(LivingEntity entity) {
+        EntityEquipment eq = entity.getEquipment();
+        if (eq == null) {
+            return;
+        }
+        ItemStack off = eq.getItemInOffHand();
+        if (off.getType().isAir()) {
+            eq.setItemInOffHand(tagAsPluginGear(new ItemStack(Material.TOTEM_OF_UNDYING)));
+            eq.setItemInOffHandDropChance(0.0f);
+        }
+    }
+
+    private ItemStack makeMace(GearTier tier) {
+        ItemStack mace = new ItemStack(Material.MACE);
+        int densityLvl = switch (tier) {
+            case IRON -> 2;
+            case DIAMOND -> 3;
+            case NETHERITE -> 5;
+        };
+        int windBurstLvl = switch (tier) {
+            case IRON -> 1;
+            case DIAMOND -> 2;
+            case NETHERITE -> 3;
+        };
+        // Note: DENSITY and BREACH are mutually exclusive in Minecraft 1.21+
+        applyEnchantSafely(mace, Enchantment.DENSITY, densityLvl);
+        applyEnchantSafely(mace, Enchantment.WIND_BURST, windBurstLvl);
+        return tagAsPluginGear(mace);
+    }
+
     private void applyEnchantSafely(ItemStack item, Enchantment enchant, int level) {
-        if (enchant.canEnchantItem(item)) {
+        boolean conflicts = item.getEnchantments().keySet().stream().anyMatch(enchant::conflictsWith);
+        if (enchant.canEnchantItem(item) && !conflicts) {
             item.addEnchantment(enchant, level);
         } else {
             item.addUnsafeEnchantment(enchant, level);
